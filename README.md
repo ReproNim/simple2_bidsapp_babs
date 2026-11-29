@@ -1,6 +1,6 @@
 # BABS scripts for the NIDM BIDS Apps
 
-This repository runs three NIDM-emitting BIDS Apps — [FreeSurfer](https://github.com/ReproNim/freesurfer-nidm_bidsapp), [ANTs](https://github.com/ReproNim/ants-nidm_bidsapp), and [MRIQC](https://github.com/sensein/mriqc-nidm_bidsapp) — over a DataLad study dataset on a SLURM cluster, using [BABS](https://github.com/PennLINC/babs) to manage one job per subject.
+This repository runs three NIDM-emitting BIDS Apps — [FreeSurfer](https://github.com/ReproNim/freesurfer-nidm_bidsapp), [ANTs](https://github.com/ReproNim/ants-nidm_bidsapp), and [MRIQC](https://github.com/ReproNim/mriqc-nidm_bidsapp) — over a DataLad study dataset on a SLURM cluster, using [BABS](https://github.com/PennLINC/babs) to manage one job per subject.
 
 Each app has a thin wrapper script; everything they share lives in `babs_common.sh`. A wrapper takes a site through the whole launch sequence in one command: it finds the container image, builds a DataLad container dataset, fills in the app's YAML config, runs `babs init`, and submits one SLURM job per subject. You then wait for the jobs, resubmit any preemption casualties, and harvest the results with the study's own post-processing script.
 
@@ -9,6 +9,20 @@ Each app has a thin wrapper script; everything they share lives in `babs_common.
 ```
 
 This exact pipeline produced the 38-subject Caltech FreeSurfer derivative in `study-ABIDE/site-Caltech/derivatives/babs-freesurfer-nidm`, so every step below is validated end to end.
+
+## The SIMPLE2 repositories
+
+The SIMPLE2 NIDM work spans these repositories. Input records go in at one end, the apps add their results to them, and this repository runs the apps at scale:
+
+| Repository | Role |
+|---|---|
+| [simple2_bids2nidm](https://github.com/sensein/simple2_bids2nidm) | Converts the BIDS datasets (and, for ABIDE, the phenotypic tables) into the NIDM records the apps start from. The study dataset keeps each site's records in one folder per PyNIDM release, `derivatives/nidm_<version>` (`nidm_5.0.0` for the current images). |
+| [freesurfer-nidm_bidsapp](https://github.com/ReproNim/freesurfer-nidm_bidsapp) | FreeSurfer `recon-all` with NIDM output; its converter is [segstats_jsonld](https://github.com/yibeichan/segstats_jsonld). |
+| [ants-nidm_bidsapp](https://github.com/ReproNim/ants-nidm_bidsapp) | ANTs joint label fusion with NIDM output; its converter is [ants_seg_to_nidm](https://github.com/yibeichan/ants_seg_to_nidm). |
+| [mriqc-nidm_bidsapp](https://github.com/ReproNim/mriqc-nidm_bidsapp) | MRIQC image quality metrics with NIDM output; the converter ships inside the app (`src/nidm_converter`). |
+| simple2_bidsapp_babs (this repository) | The BABS wrappers that run the three apps per site and write `derivatives/babs-<app>`. |
+
+Each app reads a subject's existing NIDM record, adds its own measurements, and writes the merged record next to its other outputs. The input records and the PyNIDM inside each container image must come from the same PyNIDM major version. Each wrapper checks this before it submits anything (`babs_require_nidm_match` in `babs_common.sh`): it compares the major version in the `BABS_NIDM_DERIV` folder name with the PyNIDM of the requested image and stops on a mismatch. See [NIDM versions](#nidm-versions).
 
 ## How the pieces fit together
 
