@@ -13,7 +13,7 @@
 #
 # Optional environment variable:
 #   RUN_DATE=YYMMDD          - Use specific date instead of auto-generated
-#   ANTS_VERSION=X.Y.Z       - Run ants-nidm_bidsapp-X.Y.Z.sif (default 0.2.3);
+#   ANTS_VERSION=X.Y.Z       - Run ants-nidm_bidsapp-X.Y.Z.sif (default 0.2.4);
 #                              also sets the container name and zip version
 #   BABS_OUTPUT_DIR=<path>   - Place the project at an explicit path, which
 #                              is required when a project already exists for
@@ -51,7 +51,10 @@ CONTAINER_DS_NAME="ants-nidm_bidsapp-container"
 # but individual labels can change on some subjects. The fusion code is
 # unchanged; fusion segmentations differ from 0.2.2 only by FireANTs'
 # run-to-run variation.
-# Build it from the ants-nidm_bidsapp v0.2.3 tag with scripts/build_sif.sbatch
+# 0.2.4: each subject's nidm.ttl records schema:softwareVersion for the ANTs
+# binaries, ANTsPy, FireANTs and the app; processing_summary.json gains
+# ants-binaries and fireants entries. The output layout is unchanged.
+# Build it from the ants-nidm_bidsapp v0.2.4 tag with scripts/build_sif.sbatch
 # under this name.
 # Older images reproduce older runs: the Caltech babs-ants-nidm-0-2-0
 # derivative came from ants-nidm_bidsapp-0.2.0.sif (ANTS_VERSION=0.2.0), and
@@ -59,7 +62,7 @@ CONTAINER_DS_NAME="ants-nidm_bidsapp-container"
 # (ANTS_VERSION=0.1.0).
 # One variable names the image, the container and the zip version, so a run
 # cannot label one version's outputs with another's number.
-ANTS_VERSION="${ANTS_VERSION:-0.2.3}"
+ANTS_VERSION="${ANTS_VERSION:-0.2.4}"
 babs_resolve_version ANTS_VERSION "$ANTS_VERSION"
 babs_require_nidm_match ANTS_VERSION "$ANTS_VERSION" 0.2.3
 CONTAINER_NAME="ants-nidm-bidsapp-${ZIP_VERSION}"
