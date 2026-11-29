@@ -16,13 +16,13 @@ The SIMPLE2 NIDM work spans these repositories. Input records go in at one end, 
 
 | Repository | Role |
 |---|---|
-| [simple2_bids2nidm](https://github.com/sensein/simple2_bids2nidm) | Converts the BIDS datasets (and, for ABIDE, the phenotypic tables) into the NIDM records the apps start from. The study dataset keeps each site's records in one folder per PyNIDM release, `derivatives/nidm_<version>` (`nidm_5.0.0` for the current images). |
+| [simple2_bids2nidm](https://github.com/sensein/simple2_bids2nidm) | Converts the BIDS datasets (and, for ABIDE, the phenotypic tables) into the NIDM records the apps start from. Its output is copied into the study dataset, which keeps each site's records in one folder per PyNIDM release, `derivatives/nidm_<version>` (`nidm_5.0.0` for the current images). |
 | [freesurfer-nidm_bidsapp](https://github.com/ReproNim/freesurfer-nidm_bidsapp) | FreeSurfer `recon-all` with NIDM output; its converter is [segstats_jsonld](https://github.com/yibeichan/segstats_jsonld). |
 | [ants-nidm_bidsapp](https://github.com/ReproNim/ants-nidm_bidsapp) | ANTs joint label fusion with NIDM output; its converter is [ants_seg_to_nidm](https://github.com/yibeichan/ants_seg_to_nidm). |
 | [mriqc-nidm_bidsapp](https://github.com/ReproNim/mriqc-nidm_bidsapp) | MRIQC image quality metrics with NIDM output; the converter ships inside the app (`src/nidm_converter`). |
 | simple2_bidsapp_babs (this repository) | The BABS wrappers that run the three apps per site and write `derivatives/babs-<app>`. |
 
-Each app reads a subject's existing NIDM record, adds its own measurements, and writes the merged record next to its other outputs. The input records and the PyNIDM inside each container image must come from the same PyNIDM major version. Each wrapper checks this before it submits anything (`babs_require_nidm_match` in `babs_common.sh`): it compares the major version in the `BABS_NIDM_DERIV` folder name with the PyNIDM of the requested image and stops on a mismatch. See [NIDM versions](#nidm-versions).
+Each app reads a subject's existing NIDM record, adds its own measurements, and writes the merged record next to its other outputs. The input records and the PyNIDM inside each container image must come from the same PyNIDM major version. Each wrapper checks this before it submits anything (`babs_require_nidm_match` in `babs_common.sh`): it reads the PyNIDM major version from a `BABS_NIDM_DERIV` folder named `nidm_<X.Y.Z>`, compares it with the PyNIDM major version the requested app version is known to ship, and stops on a mismatch. A folder with any other name is not checked. See [NIDM versions](#nidm-versions).
 
 ## How the pieces fit together
 
