@@ -199,7 +199,7 @@ A harvested project is a derivative dataset, but the apps' outputs sit in per-su
 
 ```bash
 micromamba activate babs
-./babs_dataset_description.sh <site>/derivatives/babs-<app>[-<version>]
+./babs_dataset_description.sh <site>/derivatives/<app>-<version>
 ```
 
 It needs `babs`, `datalad`, `git-annex`, `jq` and `apptainer` on `PATH`. `environment_hpc.yml` covers all but `jq`; add it with `micromamba install -n babs jq` if the environment lacks it. It does not move any output. It writes both files with `datalad run`, so the command is recorded in the commit, and then updates the site dataset's pointer to the project the way `post_babs.sh` does. The files are written after the harvest, not at `babs init`, because a commit outside `code/` before the harvest makes `post_babs.sh` refuse to sync.
@@ -214,7 +214,7 @@ BIDS requires the first `GeneratedBy` name to be part of the derivative director
 
 The `.bidsignore` lists what BIDS does not define: all `sub-*` bundles, `code/`, `containers/`, `logs/`, `sourcedata/`, the zips and the empty `CHANGELOG.md`, so the validator passes. The price is that the validator looks at the root description only loosely (it accepted a description with no `GeneratedBy`, and one with `DatasetType` set to `raw`) and does not look inside the subjects; the script's own tests are the check on the content.
 
-**Supported projects.** The script reads the app's identity from the image's `org.opencontainers.image.*` labels, which the current releases set (ants-nidm 0.2.3, freesurfer-nidm 0.1.4, mriqc-nidm 0.1.5). Projects built from older images carry no source label and are refused, with that reason. The project must also keep text files in git (`text2git`, which the wrappers set by default through `BABS_TEXT2GIT`): without it both files would be annexed, so the script refuses before writing and says how to add the rule. `--force` also replaces untracked copies of the two files. A project whose rule is only in `git config annex.largefiles` (no `.gitattributes`) is refused too, the safe side.
+**Supported projects.** The script reads the app's identity from the image's `org.opencontainers.image.*` labels, which the current releases set (ants-nidm 0.2.4, freesurfer-nidm 0.1.4, mriqc-nidm 0.1.5). Projects built from older images carry no source label and are refused, with that reason. The project must also keep text files in git (`text2git`, which the wrappers set by default through `BABS_TEXT2GIT`): without it both files would be annexed, so the script refuses before writing and says how to add the rule. `--force` also replaces untracked copies of the two files. A project whose rule is only in `git config annex.largefiles` (no `.gitattributes`) is refused too, the safe side.
 
 A rerun with identical content changes nothing. "Identical" means committed: files that exist but are untracked (for example after an interrupted `datalad run`) are refused with a message, and the site dataset's pointer is updated even when there was nothing to write. If either file already exists with different content, the script prints the difference and stops; `--force` replaces it.
 

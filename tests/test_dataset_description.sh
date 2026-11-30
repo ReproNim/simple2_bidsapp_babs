@@ -104,7 +104,7 @@ fail() {
 make_project() {
     local case_name="$1" app="$2" version="$3"
     local dashed="${version//./-}" repo="${app}_bidsapp"
-    local dir="${4:-babs-${app}-${dashed}}"
+    local dir="${4:-${app}-${version}}"
     CASE_DIR="$TEST_TMPDIR/$case_name"
     SITE_DIR="$CASE_DIR/study-TEST/site-A"
     PROJECT_DIR="$SITE_DIR/derivatives/$dir"
@@ -189,7 +189,7 @@ got:  $got"
     [ "$(git -C "$PROJECT_DIR" log -1 --format=%s)" = "Write the BIDS dataset_description.json and .bidsignore" ] \
         || fail "$app: the files were not committed by the datalad run"
     [ "$(count_calls datalad-run)" -eq 1 ] || fail "$app: expected one datalad run, got: $(calls)"
-    want_save="datalad-save cwd=$SITE_DIR args=-d $SITE_DIR -m Update derivatives/babs-${app}-${version//./-} pointer after dataset_description -- derivatives/babs-${app}-${version//./-}"
+    want_save="datalad-save cwd=$SITE_DIR args=-d $SITE_DIR -m Update derivatives/${app}-${version} pointer after dataset_description -- derivatives/${app}-${version}"
     [ "$(grep '^datalad-save' "$CASE_DIR/stub/calls.log")" = "$want_save" ] || fail "$app: wrong site pointer update.
 want: $want_save
 got:  $(grep '^datalad-save' "$CASE_DIR/stub/calls.log")"
@@ -200,7 +200,7 @@ make_project name_rule ants-nidm 0.2.3 pilot_ants
 before=$(head_of)
 run_script "$PROJECT_DIR"
 [ "$STATUS" -ne 0 ] || fail "a folder name without the app name was accepted"
-case "$OUTPUT" in *"does not contain the app name 'ants-nidm'"*) ;; *) fail "no folder-name message: $OUTPUT" ;; esac
+case "$OUTPUT" in *"does not contain the app name 'ants-nidm'"*"name the directory ants-nidm-0.2.3."*) ;; *) fail "no folder-name message: $OUTPUT" ;; esac
 [ ! -e "$PROJECT_DIR/dataset_description.json" ] && [ "$(head_of)" = "$before" ] || fail "files were written despite the folder-name refusal"
 
 # --- an unharvested project (zips, no sub-*/ directory) -------------------
@@ -437,7 +437,7 @@ if [ -n "$REAL_DATALAD_DIR" ]; then
         git commit -q -m harvested
         cd "$SITE_DIR"
         datalad create -f . >/dev/null
-        datalad save -d . -m "register" derivatives/babs-ants-nidm-0-2-3 >/dev/null
+        datalad save -d . -m "register" derivatives/ants-nidm-0.2.3 >/dev/null
     ) > "$CASE_DIR/build.log" 2>&1; then
         fail "could not build the real-datalad project: $(cat "$CASE_DIR/build.log")"
     else
@@ -454,7 +454,7 @@ $OUTPUT"
                and (.SourceDatasets | length == 2)' "$PROJECT_DIR/dataset_description.json" >/dev/null 2>&1 \
             || fail "real datalad: dataset_description.json is wrong or missing"
         git -C "$PROJECT_DIR" log -1 --format=%B | grep -q 'DATALAD RUNCMD' || fail "real datalad: the run is not recorded in the commit"
-        [ "$(git -C "$SITE_DIR" ls-tree HEAD derivatives/babs-ants-nidm-0-2-3 | awk '{print $3}')" = "$(head_of)" ] \
+        [ "$(git -C "$SITE_DIR" ls-tree HEAD derivatives/ants-nidm-0.2.3 | awk '{print $3}')" = "$(head_of)" ] \
             || fail "real datalad: the site dataset does not point at the project's new commit"
         STATUS=0
         OUTPUT=$(env -i PATH="$REAL_STUBS:$REAL_DATALAD_DIR:/usr/bin:/bin" HOME="$FAKE_HOME" \
@@ -466,7 +466,7 @@ $OUTPUT"
             OUTPUT=$(env -i PATH="$REAL_STUBS:$REAL_DATALAD_DIR:/usr/bin:/bin" HOME="$FAKE_HOME" \
                 bash "$SCRIPT" "$@" 2>&1) || STATUS=$?
         }
-        site_points_at() { [ "$(git -C "$SITE_DIR" ls-tree HEAD derivatives/babs-ants-nidm-0-2-3 | awk '{print $3}')" = "$(head_of)" ]; }
+        site_points_at() { [ "$(git -C "$SITE_DIR" ls-tree HEAD derivatives/ants-nidm-0.2.3 | awk '{print $3}')" = "$(head_of)" ]; }
         # A stale site pointer (the project's commit exists, the site was not
         # updated) is fixed by a rerun, which has nothing to write.
         git -C "$SITE_DIR" reset -q --hard HEAD~1
@@ -525,7 +525,7 @@ $OUTPUT"
         make_project real_link ants-nidm 0.2.3 plain_project
         rm -rf "$SITE_DIR/.git" "$PROJECT_DIR/.git"
         mkdir -p "$CASE_DIR/links"
-        ln -s "$PROJECT_DIR" "$CASE_DIR/links/babs-ants-nidm-0-2-3"
+        ln -s "$PROJECT_DIR" "$CASE_DIR/links/ants-nidm-0.2.3"
         if ! (
             export HOME="$FAKE_HOME"
             cd "$PROJECT_DIR"
@@ -537,7 +537,7 @@ $OUTPUT"
         ) > "$CASE_DIR/build.log" 2>&1; then
             fail "could not build the symlink project: $(cat "$CASE_DIR/build.log")"
         else
-            run_real "$CASE_DIR/links/babs-ants-nidm-0-2-3"
+            run_real "$CASE_DIR/links/ants-nidm-0.2.3"
             [ "$STATUS" -eq 0 ] || fail "real datalad via a symlink: exit $STATUS: $OUTPUT"
             git -C "$PROJECT_DIR" log -1 --format=%B | grep -q '"pwd": "\."' \
                 || fail "real datalad via a symlink: the run record's pwd is not '.': $(git -C "$PROJECT_DIR" log -1 --format=%B)"

@@ -4,7 +4,7 @@
 #
 # Usage: ./babs_dataset_description.sh [--force] [--source-url PATH=URL ...] <project_dir>
 #
-#   project_dir   the BABS project root, <site>/derivatives/babs-<app>[-<ver>]
+#   project_dir   the BABS project root, <site>/derivatives/<app>-<version>
 #   --force       replace a dataset_description.json or .bidsignore that
 #                 already exists with different content (default: stop and
 #                 show the difference)
@@ -22,7 +22,7 @@
 # missing.
 #
 # Supported: projects built from images that carry org.opencontainers.image.*
-# labels (the current releases: ants-nidm 0.2.3, freesurfer-nidm 0.1.4,
+# labels (the current releases: ants-nidm 0.2.4, freesurfer-nidm 0.1.4,
 # mriqc-nidm 0.1.5). Projects from older images are refused.
 #
 # The files are written with `datalad run`, so the command is recorded in the
@@ -180,7 +180,7 @@ CODE_URL=$(app_code_url "$APP_NAME") || die "the registered container is for '${
 
 # BIDS: the first GeneratedBy Name must be a substring of the directory name.
 if [[ "$PROJECT_NAME" != *"$APP_NAME"* ]]; then
-    die "the project directory is named '${PROJECT_NAME}', which does not contain the app name '${APP_NAME}'. BIDS requires the first GeneratedBy Name to be part of the derivative directory name; name the directory babs-${APP_NAME}-${APP_VERSION//./-}."
+    die "the project directory is named '${PROJECT_NAME}', which does not contain the app name '${APP_NAME}'. BIDS requires the first GeneratedBy Name to be part of the derivative directory name; name the directory ${APP_NAME}-${APP_VERSION}."
 fi
 
 # The image: read its labels and check them against the container's name.
