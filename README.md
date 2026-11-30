@@ -1,6 +1,6 @@
 # BABS scripts for the NIDM BIDS Apps
 
-This repository runs three NIDM-emitting BIDS Apps — [FreeSurfer](https://github.com/ReproNim/freesurfer-nidm_bidsapp), [ANTs](https://github.com/ReproNim/ants-nidm_bidsapp), and [MRIQC](https://github.com/sensein/mriqc-nidm_bidsapp) — over a DataLad study dataset on a SLURM cluster, using [BABS](https://github.com/PennLINC/babs) to manage one job per subject.
+This repository runs three NIDM-emitting BIDS Apps — [FreeSurfer](https://github.com/ReproNim/freesurfer-nidm_bidsapp), [ANTs](https://github.com/ReproNim/ants-nidm_bidsapp), and [MRIQC](https://github.com/ReproNim/mriqc-nidm_bidsapp) — over a DataLad study dataset on a SLURM cluster, using [BABS](https://github.com/PennLINC/babs) to manage one job per subject.
 
 Each app has a thin wrapper script; everything they share lives in `babs_common.sh`. A wrapper takes a site through the whole launch sequence in one command: it finds the container image, builds a DataLad container dataset, fills in the app's YAML config, runs `babs init`, and submits one SLURM job per subject. You then wait for the jobs, resubmit any preemption casualties, and harvest the results with the study's own post-processing script.
 
@@ -9,6 +9,20 @@ Each app has a thin wrapper script; everything they share lives in `babs_common.
 ```
 
 This exact pipeline produced the 38-subject Caltech FreeSurfer derivative in `study-ABIDE/site-Caltech/derivatives/babs-freesurfer-nidm`, so every step below is validated end to end.
+
+## The SIMPLE2 repositories
+
+The SIMPLE2 NIDM work spans these repositories. Input records go in at one end, the apps add their results to them, and this repository runs the apps at scale:
+
+| Repository | Role |
+|---|---|
+| [simple2_bids2nidm](https://github.com/sensein/simple2_bids2nidm) | Converts the BIDS datasets (and, for ABIDE, the phenotypic tables) into the NIDM records the apps start from. Its output is copied into the study dataset, which keeps each site's records in one folder per PyNIDM release, `derivatives/nidm_<version>` (`nidm_5.0.0` for the current images). |
+| [freesurfer-nidm_bidsapp](https://github.com/ReproNim/freesurfer-nidm_bidsapp) | FreeSurfer `recon-all` with NIDM output; its converter is [segstats_jsonld](https://github.com/yibeichan/segstats_jsonld). |
+| [ants-nidm_bidsapp](https://github.com/ReproNim/ants-nidm_bidsapp) | ANTs joint label fusion with NIDM output; its converter is [ants_seg_to_nidm](https://github.com/yibeichan/ants_seg_to_nidm). |
+| [mriqc-nidm_bidsapp](https://github.com/ReproNim/mriqc-nidm_bidsapp) | MRIQC image quality metrics with NIDM output; the converter ships inside the app (`src/nidm_converter`). |
+| simple2_bidsapp_babs (this repository) | The BABS wrappers that run the three apps per site and write `derivatives/babs-<app>`. |
+
+Each app reads a subject's existing NIDM record, adds its own measurements, and writes the merged record next to its other outputs. The input records and the PyNIDM inside each container image must come from the same PyNIDM major version. Each wrapper checks this before it submits anything (`babs_require_nidm_match` in `babs_common.sh`): it reads the PyNIDM major version from a `BABS_NIDM_DERIV` folder named `nidm_<X.Y.Z>`, compares it with the PyNIDM major version the requested app version is known to ship, and stops on a mismatch. A folder with any other name is not checked. See [NIDM versions](#nidm-versions).
 
 ## How the pieces fit together
 
@@ -57,7 +71,7 @@ One variable per app picks the version, and with it the image file, the containe
 
 | wrapper | variable | default |
 |---|---|---|
-| `ants-nidm_babs_script.sh` | `ANTS_VERSION` | `0.2.3` |
+| `ants-nidm_babs_script.sh` | `ANTS_VERSION` | `0.2.4` |
 | `freesurfer-nidm_babs_script.sh` | `FS_VERSION` | `0.1.4` |
 | `mriqc-nidm_babs_script.sh` | `MRIQC_VERSION` | `0.1.5` |
 
@@ -211,7 +225,7 @@ Each app's YAML config sets its SLURM resources, verified against real runs:
 | Config | Resources | Notes |
 |---|---|---|
 | `config_freesurfer-nidm.yaml` | 8 CPUs, 32 GB, 6 h | needs `FS_LICENSE`; measured 2.5–3.5 h; peak ~29 GB (Caltech, 1 T1w) up to ~31.3 GB (ONRC_2, 5 T1w runs) — sites with many T1w runs per session sit close to the 32 GB ceiling |
-| `config_ants-nidm.yaml` | 16 CPUs, 48 GB, 4 h, 1 GPU | registration is FireANTs on CUDA, so a GPU is required (`--gres=gpu:1` plus `--nv`); the app fails at start without one. The wrapper runs `ants-nidm_bidsapp-0.2.3.sif` (outputs zipped as `0-2-3`) and stops if that image is missing; `ANTS_VERSION=X.Y.Z` selects `ants-nidm_bidsapp-X.Y.Z.sif` and sets the container name and zip version to match, so reproducing the 0.1.0 Caltech run means providing that image as `ants-nidm_bidsapp-0.1.0.sif` and setting `ANTS_VERSION=0.1.0` |
+| `config_ants-nidm.yaml` | 16 CPUs, 48 GB, 4 h, 1 GPU | registration is FireANTs on CUDA, so a GPU is required (`--gres=gpu:1` plus `--nv`); the app fails at start without one. The wrapper runs `ants-nidm_bidsapp-0.2.4.sif` (outputs zipped as `0-2-4`) and stops if that image is missing; `ANTS_VERSION=X.Y.Z` selects `ants-nidm_bidsapp-X.Y.Z.sif` and sets the container name and zip version to match, so reproducing the 0.1.0 Caltech run means providing that image as `ants-nidm_bidsapp-0.1.0.sif` and setting `ANTS_VERSION=0.1.0` |
 | `config_mriqc-nidm.yaml` | 12 CPUs, 20 GB, 30 min | measured ~4–5 min and ~10.4 GB peak (Caltech); the allocation must stay above MRIQC's own `--mem 16G`. Rates T1w, T2w and bold only (`--modalities`): up to mriqc-nidm 0.1.4 a dwi IQM file cannot be converted to NIDM, and a subject with one would lose all its IQMs; 0.1.5 refuses dwi in `--modalities` unless `--skip-nidm-conversion` is passed; without `--modalities` MRIQC rates dwi, the app leaves those IQMs out of the NIDM, and a failure in MRIQC's dwi workflow still fails the subject. Needs mriqc-nidm 0.1.3 or later, which the wrapper checks. A project built before this setting keeps its own job script, so its dwi subjects need a new project |
 
 The wrappers substitute the environment-specific values (paths, license, session flag) into a copy of the config at launch; the copy lands in the scratch run directory, where it records what the latest run of that site on that `RUN_DATE` used (a rerun replaces it).
@@ -221,7 +235,7 @@ The wrappers substitute the environment-specific values (paths, license, session
 Two separate things carry a NIDM version, and they must agree:
 
 - **The input records.** Each site's `derivatives/nidm_<version>` folder holds the per-subject `nidm.ttl` files the apps augment, written by the PyNIDM release named in the folder. `BABS_NIDM_DERIV` selects the folder; it changes only when someone regenerates the inputs.
-- **The PyNIDM inside each container.** The default images pin `pynidm==5.0.0`: ants-nidm 0.2.3, freesurfer-nidm 0.1.4 and mriqc-nidm 0.1.4 or later. Earlier images (ants-nidm 0.2.2, freesurfer-nidm 0.1.3, mriqc-nidm 0.1.3 and before) pin `pynidm==4.5.0`. This is the PyNIDM that reads and writes NIDM during a job. A PyNIDM installed in your host env has no effect on BABS runs.
+- **The PyNIDM inside each container.** The default images pin `pynidm==5.0.0`: ants-nidm 0.2.3 or later, freesurfer-nidm 0.1.4 and mriqc-nidm 0.1.4 or later. Earlier images (ants-nidm 0.2.2, freesurfer-nidm 0.1.3, mriqc-nidm 0.1.3 and before) pin `pynidm==4.5.0`. This is the PyNIDM that reads and writes NIDM during a job. A PyNIDM installed in your host env has no effect on BABS runs.
 
 Running the PyNIDM 5.0.0 images therefore needs each site's inputs regenerated with PyNIDM 5.0.0 into `derivatives/nidm_5.0.0`, which `BABS_NIDM_DERIV` selects by default. Don't feed records from one PyNIDM version to containers built with another: when `BABS_NIDM_DERIV` is named `nidm_<X.Y.Z>`, each wrapper stops if that major version differs from the PyNIDM in the image it runs. To reproduce a PyNIDM 4.5.0 run, set the version variables to the earlier images and `BABS_NIDM_DERIV=nidm_4.5.0`. The next PyNIDM release follows the same steps: regenerate the inputs into `derivatives/nidm_<version>`, update the three app repositories and rebuild their images, add each app's first version on that release to `babs_require_nidm_match`, then change `BABS_NIDM_DERIV` (and its default in `babs_common.sh`).
 
