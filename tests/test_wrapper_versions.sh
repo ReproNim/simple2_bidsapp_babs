@@ -159,7 +159,7 @@ calls() { cat "$CASE_DIR/stub/calls.log"; }
 
 # Remove the project an earlier run of this case made for a site, as an
 # operator does before redoing the site under the default output dir.
-rm_project() { rm -rf "$CASE_DIR/study/study-TEST/site-${1:-A}/derivatives/babs-${app}"; }
+rm_project() { rm -rf "$CASE_DIR/study/study-TEST/site-${1:-A}/derivatives/${app}"-*; }
 
 # One entry per wrapper: "<script> <its version variable>". The check after
 # the loop fails for a wrapper in the repo that has no entry here.
@@ -218,9 +218,9 @@ $(calls)"
         fail "$script did not complete its first run with ${version_var}=9.8.6 on nidm_5.0.0 (exit $STATUS):
 $(calls)"
     fi
-    run_wrapper "${app}_rerun" "$script" "9.8.6 9.8.7" "${version_var}=9.8.7" BABS_NIDM_DERIV=nidm_5.1.0
+    run_wrapper "${app}_rerun" "$script" "9.8.6 9.8.7" "${version_var}=9.8.6" BABS_NIDM_DERIV=nidm_5.1.0
     if [ "$STATUS" -eq 0 ] || [ -n "$(calls)" ] \
-        || [[ "$OUTPUT" != *"babs-${app}\" && babs submit"* ]]; then
+        || [[ "$OUTPUT" != *"${app}-9.8.6\" && babs submit"* ]]; then
         fail "$script rerun over site A's existing project (exit $STATUS) did not stop before babs with the command to submit into it:
 $(calls)
 $OUTPUT"
@@ -344,7 +344,7 @@ $OUTPUT"
     # init that did not finish) is named with rmdir; a dir that is not a
     # project (here the site's derivatives dir) is left alone, with no
     # command that would remove it.
-    mkdir -p "$TEST_TMPDIR/sand box/${app}_leftover/study/study-TEST/site-A/derivatives/babs-${app}"
+    mkdir -p "$TEST_TMPDIR/sand box/${app}_leftover/study/study-TEST/site-A/derivatives/${app}-9.8.7"
     run_wrapper "${app}_leftover" "$script" "9.8.7" "${version_var}=9.8.7"
     if [ "$STATUS" -eq 0 ] || [ -n "$(calls)" ] || [[ "$OUTPUT" != *"rmdir"* ]]; then
         fail "$script over an empty leftover project dir (exit $STATUS) did not name rmdir:
@@ -514,6 +514,41 @@ $(calls)"
     fi
 done
 
+# The project folder is named <app>-<version>, from the same version that
+# picks the image: at the README's default, at an overridden version, and
+# beside a project of another version, which is a different folder. An
+# explicit BABS_OUTPUT_DIR wins over the name.
+for entry in "${wrappers[@]}"; do
+    read -r script version_var <<< "$entry"
+    app="${script%_babs_script.sh}"
+    default=$(sed -n "s/^| \`$script\` | \`$version_var\` | \`\([0-9.]*\)\` |$/\1/p" "$REPO_ROOT/README.md")
+    derivs() { echo "$CASE_DIR/study/study-TEST/site-A/derivatives"; }
+
+    run_wrapper "${app}_dir_default" "$script" "$default"
+    if [ "$STATUS" -ne 0 ] || [ ! -d "$(derivs)/${app}-${default}/.babs" ] || [ -e "$(derivs)/babs-${app}" ]; then
+        fail "$script at its default $default did not create derivatives/${app}-${default} (exit $STATUS):
+$(ls "$(derivs)" 2>&1)"
+    fi
+    run_wrapper "${app}_dir_over" "$script" "9.8.7" "${version_var}=9.8.7"
+    if [ "$STATUS" -ne 0 ] || [ ! -d "$(derivs)/${app}-9.8.7/.babs" ] \
+        || [ -e "$(derivs)/babs-${app}" ]; then
+        fail "$script with ${version_var}=9.8.7 did not create derivatives/${app}-9.8.7 (exit $STATUS):
+$(ls "$(derivs)" 2>&1)"
+    fi
+    # Two versions beside each other: neither run is blocked by the other.
+    run_wrapper "${app}_dir_two" "$script" "9.8.6 9.8.7" "${version_var}=9.8.6"
+    run_wrapper "${app}_dir_two" "$script" "9.8.6 9.8.7" "${version_var}=9.8.7"
+    if [ "$STATUS" -ne 0 ] || [ ! -d "$(derivs)/${app}-9.8.6/.babs" ] || [ ! -d "$(derivs)/${app}-9.8.7/.babs" ]; then
+        fail "$script did not keep ${app}-9.8.6 and ${app}-9.8.7 as separate projects (exit $STATUS):
+$(ls "$(derivs)" 2>&1)"
+    fi
+    run_wrapper "${app}_dir_override" "$script" "9.8.7" "${version_var}=9.8.7" BABS_OUTPUT_DIR="$TEST_TMPDIR/sand box/chosen-${app}"
+    if [ "$STATUS" -ne 0 ] || [ ! -d "$TEST_TMPDIR/sand box/chosen-${app}/.babs" ] || [ -e "$(derivs)/${app}-9.8.7" ]; then
+        fail "$script ignored BABS_OUTPUT_DIR (exit $STATUS):
+$(ls "$(derivs)" 2>&1)"
+    fi
+done
+
 # The third argument reaches babs and the config. Each wrapper must hand the
 # processing level to babs init and add the session placeholder only for a
 # session-wise project; a wrapper that drops the argument runs subject-wise.
@@ -538,6 +573,22 @@ $OUTPUT"
 $OUTPUT"
     fi
 done
+
+# babs_study_output_dir itself: name, override and version validation.
+(
+    cd "$TEST_TMPDIR"
+    DATALAD_SET_DIR=/study
+    source "$REPO_ROOT/babs_common.sh"
+    [ "$(babs_study_output_dir ABIDE Caltech ants-nidm 0.2.4)" = "/study/ABIDE/site-Caltech/derivatives/ants-nidm-0.2.4" ] \
+        || { echo "FAIL: babs_study_output_dir did not name <app>-<version>" >&2; exit 1; }
+    [ "$(BABS_OUTPUT_DIR=/elsewhere/x babs_study_output_dir ABIDE Caltech ants-nidm 0.2.4)" = "/elsewhere/x" ] \
+        || { echo "FAIL: BABS_OUTPUT_DIR did not win" >&2; exit 1; }
+    for bad in "" 0.2 v0.2.4 0.2.4-rc1 "0.2.x" "0.2.4/.."; do
+        if out=$(babs_study_output_dir ABIDE Caltech ants-nidm "$bad" 2>&1) || [[ "$out" != *"X.Y.Z"* ]]; then
+            echo "FAIL: babs_study_output_dir accepted version '$bad': $out" >&2; exit 1
+        fi
+    done
+) || failures=$((failures + 1))
 
 if [ "$failures" -ne 0 ]; then
     echo "$failures wrapper version check(s) failed" >&2

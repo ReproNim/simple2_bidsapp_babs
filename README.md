@@ -8,7 +8,7 @@ Each app has a thin wrapper script; everything they share lives in `babs_common.
 ./freesurfer-nidm_babs_script.sh Caltech study-ABIDE
 ```
 
-This exact pipeline produced the 38-subject Caltech FreeSurfer derivative in `study-ABIDE/site-Caltech/derivatives/babs-freesurfer-nidm`, so every step below is validated end to end.
+This exact pipeline produced the 38-subject Caltech FreeSurfer derivative in `study-ABIDE/site-Caltech/derivatives/babs-freesurfer-nidm` (a run made before projects were named by version), so every step below is validated end to end.
 
 ## The SIMPLE2 repositories
 
@@ -20,7 +20,7 @@ The SIMPLE2 NIDM work spans these repositories. Input records go in at one end, 
 | [freesurfer-nidm_bidsapp](https://github.com/ReproNim/freesurfer-nidm_bidsapp) | FreeSurfer `recon-all` with NIDM output; its converter is [segstats_jsonld](https://github.com/yibeichan/segstats_jsonld). |
 | [ants-nidm_bidsapp](https://github.com/ReproNim/ants-nidm_bidsapp) | ANTs joint label fusion with NIDM output; its converter is [ants_seg_to_nidm](https://github.com/yibeichan/ants_seg_to_nidm). |
 | [mriqc-nidm_bidsapp](https://github.com/ReproNim/mriqc-nidm_bidsapp) | MRIQC image quality metrics with NIDM output; the converter ships inside the app (`src/nidm_converter`). |
-| simple2_bidsapp_babs (this repository) | The BABS wrappers that run the three apps per site and write `derivatives/babs-<app>`. |
+| simple2_bidsapp_babs (this repository) | The BABS wrappers that run the three apps per site and write `derivatives/<app>-<version>`. |
 
 Each app reads a subject's existing NIDM record, adds its own measurements, and writes the merged record next to its other outputs. The input records and the PyNIDM inside each container image must come from the same PyNIDM major version. Each wrapper checks this before it submits anything (`babs_require_nidm_match` in `babs_common.sh`): it reads the PyNIDM major version from a `BABS_NIDM_DERIV` folder named `nidm_<X.Y.Z>`, compares it with the PyNIDM major version the requested app version is known to ship, and stops on a mismatch. A folder with any other name is not checked. See [NIDM versions](#nidm-versions).
 
@@ -32,7 +32,7 @@ The scripts expect a study dataset laid out the way the SIMPLE2 DataLad tree is:
 <DATALAD_SET_DIR>/<study>/site-<SITE>/
 ├── sourcedata/raw          # the BIDS input dataset
 ├── derivatives/nidm_5.0.0  # existing per-subject NIDM records the apps augment
-├── derivatives/babs-<app>  # <- a run creates this (the BABS project)
+├── derivatives/<app>-<version>  # <- a run creates this (the BABS project)
 └── code/post_babs.sh       # the study's harvest script (see Post-processing)
 ```
 
@@ -127,7 +127,7 @@ The container call that BABS generates always passes `participant` as the analys
 
 Where things land:
 
-- **BABS project** (the deliverable): `<DATALAD_SET_DIR>/<study>/site-<SITE>/derivatives/babs-<app>` — deliberately **undated**. The project's own git history records when everything happened; a date in the folder name is redundant provenance that would have to be corrected later (and BABS projects can't be renamed after `babs init` — absolute paths are baked in). If a project already exists there, the wrapper stops before copying anything and prints the ways on: `cd <project> && babs submit` to submit more of that project's jobs, or `BABS_OUTPUT_DIR` set to a new path for a new project. Anything else at that path stops the wrapper too: an empty directory, as a `babs init` that did not finish can leave, is named with the `rmdir` to remove it, and any other directory is not touched. Redoing a site is an explicit decision rather than an accident.
+- **BABS project** (the deliverable): `<DATALAD_SET_DIR>/<study>/site-<SITE>/derivatives/<app>-<version>`, for example `derivatives/ants-nidm-0.2.4`. The version is the app version that selects the image (`ANTS_VERSION`, `FS_VERSION`, `MRIQC_VERSION`), with dots, so the folder says what ran and a new version gets a new folder beside the old one. The name has no date: the project's own git history records when everything happened, and BABS projects can't be renamed after `babs init` (absolute paths are baked in). Runs made before this naming used `babs-<app>` or `babs-<app>-x-y-z` (for example `babs-ants-nidm`, `babs-ants-nidm-0-2-0`); those folders still work as targets, with `BABS_OUTPUT_DIR` for a new run, or by `cd`-ing into them to `babs submit` more jobs. If a project already exists there, the wrapper stops before copying anything and prints the ways on: `cd <project> && babs submit` to submit more of that project's jobs, or `BABS_OUTPUT_DIR` set to a new path for a new project. Anything else at that path stops the wrapper too: an empty directory, as a `babs init` that did not finish can leave, is named with the `rmdir` to remove it, and any other directory is not touched. Redoing a site is an explicit decision rather than an accident.
 - **Scratch run dir**: `<SCRATCH_DIR_app>/<study>_site-<SITE>_<RUN_DATE>/` — config copy, container dataset. Every run renders the config again from the template, so a rerun of the same site on the same `RUN_DATE` (once its project is removed, or with `BABS_OUTPUT_DIR`) uses this run's settings (`BABS_NIDM_DERIV`, app version, paths from `.env`); edits made by hand to the config there are replaced. Each site's run dir also holds its own container dataset, with a full copy of the image (5 to 15 GB per app). `babs init` copies the image into the project, and jobs use that copy, so the run dir can be deleted once the wrapper has finished; scratch use otherwise grows with the number of sites run.
 - **Log**: `<SCRATCH_DIR_app>/babs_script_<study>_site-<SITE>_<RUN_DATE>_<timestamp>.log` — everything the run printed, survives your terminal
 
@@ -140,7 +140,7 @@ All optional, all environment variables:
 | Variable | What it does |
 |---|---|
 | `RUN_DATE=260827` | Pin the per-attempt date stamp instead of auto-generating it. |
-| `BABS_OUTPUT_DIR=/path` | Put the project somewhere other than the default `derivatives/babs-<app>` — e.g. for a deliberate second run of a site whose project already exists. Must be an absolute path. Must be decided before `babs init`; the project cannot be renamed afterwards. |
+| `BABS_OUTPUT_DIR=/path` | Put the project somewhere other than the default `derivatives/<app>-<version>` — e.g. for a deliberate second run of a site whose project already exists. Must be an absolute path. Must be decided before `babs init`; the project cannot be renamed afterwards. |
 | `BABS_SKIP_CHECK_SETUP=1` | **Currently required for every run.** `babs check-setup` crashes on the PR #369 study layout (it hardcodes a `inputs/data` path that no longer exists). The wrapper prints a reminder when it skips. Without it the project is built and nothing is submitted; submit it with `cd <project> && babs submit`. |
 | `BABS_SUBMIT_COUNT=N` | Submit only the first N jobs — a controlled ramp for when an app's memory/time needs are unverified. Measure the first completions, adjust the config, then `babs submit` the rest into the same project. |
 | `BABS_LIST_SUB_FILE=/path.csv` | Restrict the project to the subjects in a CSV — `sub_id` column, plus `ses_id` for session-level projects. For pilots and re-runs, and **effectively required for any site where some subjects/sessions lack the required modality**: babs does *not* apply the config's `required_files` when it builds the inclusion list ([babs#314](https://github.com/PennLINC/babs/issues/314)), so without a pre-computed list every `sub-*/ses-*` directory becomes a job, including ones with no T1w that can only fail. Build the list by globbing the raw dataset (e.g. keep pairs matching `anat/*_T1w.nii*`). |
@@ -154,7 +154,7 @@ Check on things from the project directory:
 
 ```bash
 micromamba activate babs
-cd <DATALAD_SET_DIR>/<study>/site-<SITE>/derivatives/babs-<app>
+cd <DATALAD_SET_DIR>/<study>/site-<SITE>/derivatives/<app>-<version>
 babs status
 ```
 
@@ -179,7 +179,7 @@ Repeat if the resubmitted round itself loses jobs to preemption.
 
 ```bash
 micromamba activate babs
-<site>/code/post_babs.sh <site>/derivatives/babs-<app>
+<site>/code/post_babs.sh <site>/derivatives/<app>-<version>
 ```
 
 It merges the per-job result branches, syncs the local checkout with the output RIA, fetches and unzips the result zips (one `sub-<id>/` per subject), drops the now-redundant zip content, and commits the site dataset's updated submodule pointer. It is safe to re-run: an interrupted harvest resumes, and an already-harvested project is detected rather than re-fetched.

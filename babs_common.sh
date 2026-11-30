@@ -608,7 +608,11 @@ babs_nidm_origin() {
 # The project must live beside the other derivatives (that is where the study
 # layout expects results to land), NOT in scratch: scratch is only the compute
 # space, and a project created there is invisible to anything reading the study.
-# Usage: babs_study_output_dir <dataset_name> <site_name> <app_name>
+# The folder is named <app>-<version> (e.g. ants-nidm-0.2.4): the version is the
+# one that picks the image, container and zip suffix, so the name says what ran.
+# Runs before this layout were named babs-<app>[-x-y-z]; those folders stay
+# valid targets through BABS_OUTPUT_DIR.
+# Usage: babs_study_output_dir <dataset_name> <site_name> <app_name> <version>
 babs_study_output_dir() {
     # BABS_OUTPUT_DIR wins when set: it places the project at an arbitrary path.
     # Renaming after `babs init` is not a simple `mv`: babs bakes absolute paths
@@ -618,16 +622,23 @@ babs_study_output_dir() {
         echo "$BABS_OUTPUT_DIR"
         return
     fi
-    # Default is UNDATED: the project's own git history carries every date that
-    # matters, and a date suffix in the folder name is what previously left the
-    # study with parallel half-runs (babs-freesurfer-nidm_aug20 + _aug26) that
-    # then had to be hand-merged and renamed. RUN_DATE still stamps the scratch
-    # run dir, the compute space, the log file and the SLURM job name, which are
-    # per-attempt rather than part of the deliverable. If a project already
-    # exists here, the wrapper stops (babs_check_no_project) -- deliberately:
-    # resuming a site is `babs submit` in its project, and redoing it is a
-    # decision, made explicit via BABS_OUTPUT_DIR.
-    echo "${DATALAD_SET_DIR}/${1}/site-${2}/derivatives/babs-${3}"
+    local version="${4:-}"
+    if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+        echo "ERROR: the project folder name needs the app version as X.Y.Z, got '${version}'" >&2
+        return 1
+    fi
+    # Default is <app>-<version> with no date: the project's own git history
+    # carries every date that matters, and a date suffix is what previously left
+    # the study with parallel half-runs (babs-freesurfer-nidm_aug20 + _aug26)
+    # that then had to be hand-merged and renamed. RUN_DATE still stamps the
+    # scratch run dir, the compute space, the log file and the SLURM job name,
+    # which are per-attempt rather than part of the deliverable. A new version
+    # is a new folder, so it never collides with an earlier version's project.
+    # If a project already exists here, the wrapper stops
+    # (babs_check_no_project) -- deliberately: resuming a site is `babs submit`
+    # in its project, and redoing the same version is a decision, made
+    # explicit via BABS_OUTPUT_DIR.
+    echo "${DATALAD_SET_DIR}/${1}/site-${2}/derivatives/${3}-${version}"
 }
 
 # Check NIDM directory for incremental building
