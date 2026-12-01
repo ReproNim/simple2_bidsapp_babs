@@ -743,26 +743,37 @@ babs_check_no_project() {
 # babs_check_no_project only sees the folder this run would create, and older
 # runs used other names (babs-<app>, babs-<app>-x-y-z, babs-<app>_<date>). A
 # project whose registered container is this run's container already runs this
-# version: stop, as for an existing project at the default path. Projects of
-# other versions are listed and kept; the new version gets its own folder.
-# Skipped when BABS_OUTPUT_DIR is set: the path is then an explicit choice.
-# Usage: babs_check_older_projects <dataset_name> <site_name> <app_name> <container_name>
+# version: stop, as for an existing project at the default path. So does one
+# whose container cannot be read (no containers dataset, an unreadable config,
+# or a copy of a project), since it may be the same version. Projects of other
+# versions are listed and kept; the new version gets its own folder. The
+# container is read from containers/ (analysis_path ".") or analysis/containers/
+# (the layout before it). Skipped when BABS_OUTPUT_DIR is set: the path is then
+# an explicit choice.
+# Usage: babs_check_older_projects <dataset_name> <site_name> <app_name> <container_name> <output_dir>
 babs_check_older_projects() {
     [ -n "${BABS_OUTPUT_DIR:-}" ] && return 0
-    local app="$3" container_name="$4"
+    local app="$3" container_name="$4" output_dir="$5"
     local derivs="${DATALAD_SET_DIR}/${1}/site-${2}/derivatives"
-    local dir names same=() other=()
+    local dir cfg names same=() unknown=() other=()
     [ -d "$derivs" ] || return 0
     shopt -s nullglob
     for dir in "$derivs/babs-${app}" "$derivs/babs-${app}"[-_]* "$derivs/${app}"-[0-9]*; do
-        [ -d "$dir/.babs" ] && [ ! -L "$dir" ] || continue
-        names=$(git config -f "$dir/containers/.datalad/config" --name-only \
-                    --get-regexp '^datalad\.containers\..*\.image$' 2>/dev/null \
-                | sed -e 's/^datalad\.containers\.//' -e 's/\.image$//' | paste -sd, -)
-        if [[ ",${names}," == *",${container_name},"* ]]; then
+        # a symlink is followed: it may name the same project under another name
+        [ -d "$dir/.babs" ] || continue
+        names=""
+        for cfg in "$dir/containers/.datalad/config" "$dir/analysis/containers/.datalad/config"; do
+            names=$(git config -f "$cfg" --name-only \
+                        --get-regexp '^datalad\.containers\..*\.image$' 2>/dev/null \
+                    | sed -e 's/^datalad\.containers\.//' -e 's/\.image$//' | paste -sd, -)
+            [ -n "$names" ] && break
+        done
+        if [ -z "$names" ]; then
+            unknown+=("$dir")
+        elif [[ ",${names}," == *",${container_name},"* ]]; then
             same+=("$dir")
         else
-            other+=("${dir} (container: ${names:-unknown})")
+            other+=("${dir} (container: ${names})")
         fi
     done
     shopt -u nullglob
@@ -770,7 +781,15 @@ babs_check_older_projects() {
         echo "ERROR: a BABS project for ${container_name} already exists at this site, under an older folder name:" >&2
         printf '  %s\n' "${same[@]}" >&2
         echo "  To submit more of its jobs: cd \"${same[0]}\" && babs submit" >&2
-        echo "  To build a second project of the same version, set BABS_OUTPUT_DIR to a new absolute path." >&2
+        echo "  If that folder is a copy of a project rather than the project, or to build a second" >&2
+        echo "  project of this version anyway, set BABS_OUTPUT_DIR=\"${output_dir}\" (or another new path)." >&2
+        exit 1
+    fi
+    if [ "${#unknown[@]}" -gt 0 ]; then
+        echo "ERROR: cannot tell which container these ${app} projects at this site register, so they may run this version (${container_name}):" >&2
+        printf '  %s\n' "${unknown[@]}" >&2
+        echo "  (no containers/.datalad/config or analysis/containers/.datalad/config could be read; a copy of a project often has none.)" >&2
+        echo "  If none of them runs ${container_name}, set BABS_OUTPUT_DIR=\"${output_dir}\" to go on." >&2
         exit 1
     fi
     if [ "${#other[@]}" -gt 0 ]; then

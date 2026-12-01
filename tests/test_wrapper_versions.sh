@@ -49,6 +49,10 @@ case "${1:-}" in
             esac
             shift
         done
+        # babs clones the container dataset into containers/, which registers it
+        mkdir -p "$project/containers/.datalad"
+        printf '[datalad "containers.%s"]\n\timage = .datalad/environments/%s/image\n' "$name" "$name" \
+            > "$project/containers/.datalad/config"
         echo "babs-init container_name=${name}" >> "$STUB_DIR/calls.log" ;;
     check-setup) [ -z "${STUB_CHECKSETUP_FAIL:-}" ] || exit 1 ;;
     submit)
@@ -552,17 +556,33 @@ done
 # A project under an older folder name (babs-<app>, babs-<app>-x-y-z) that
 # runs this version stops the run, as one at the default path does; one of
 # another version is listed and kept, and BABS_OUTPUT_DIR skips the look.
-old_project() {  # <case> <folder> <container name>
-    local d="$TEST_TMPDIR/sand box/$1/study/study-TEST/site-A/derivatives/$2"
-    mkdir -p "$d/.babs" "$d/containers/.datalad"
-    printf '[datalad "containers.%s"]\n\timage = .datalad/environments/%s/image\n' "$3" "$3" \
-        > "$d/containers/.datalad/config"
+old_project() {  # <case> <folder> <container name or "none"> [<containers path in the project>]
+    local d="$TEST_TMPDIR/sand box/$1/study/study-TEST/site-A/derivatives/$2" c="${4:-containers}"
+    mkdir -p "$d/.babs"
+    if [ "$3" != none ]; then
+        mkdir -p "$d/$c/.datalad"
+        printf '[datalad "containers.%s"]\n\timage = .datalad/environments/%s/image\n' "$3" "$3" \
+            > "$d/$c/.datalad/config"
+    fi
     echo "$d"
+}
+stops_for() {  # <what> <message part>: the run stopped before babs init, saying <message part>
+    if [ "$STATUS" -eq 0 ] || grep -q '^babs-init' "$CASE_DIR/stub/calls.log" || [[ "$OUTPUT" != *"$2"* ]]; then
+        fail "$script did not stop for $1 (exit $STATUS):
+$OUTPUT"
+    fi
+}
+goes_on_listing() {  # <what> <listed line>
+    if [ "$STATUS" -ne 0 ] || [ ! -d "$CASE_DIR/study/study-TEST/site-A/derivatives/${app}-9.8.7/.babs" ] \
+        || [[ "$OUTPUT" != *"$2"* ]]; then
+        fail "$script did not list $1 and go on (exit $STATUS):
+$OUTPUT"
+    fi
 }
 for entry in "${wrappers[@]}"; do
     read -r script version_var <<< "$entry"
     app="${script%_babs_script.sh}"
-    for folder in "babs-${app}" "babs-${app}-9-8-7"; do
+    for folder in "babs-${app}" "babs-${app}-9-8-7" "babs-${app}_aug20"; do
         old=$(old_project "${app}_old_same_${folder}" "$folder" "${app}-bidsapp-9-8-7")
         run_wrapper "${app}_old_same_${folder}" "$script" "9.8.7" "${version_var}=9.8.7"
         if [ "$STATUS" -eq 0 ] || grep -q '^babs-init' "$CASE_DIR/stub/calls.log" \
@@ -579,6 +599,29 @@ $OUTPUT"
         fail "$script did not list babs-${app} of another version and go on (exit $STATUS):
 $OUTPUT"
     fi
+    # an exact match: 9-8-70 is another version
+    old=$(old_project "${app}_old_near" "babs-${app}" "${app}-bidsapp-9-8-70")
+    run_wrapper "${app}_old_near" "$script" "9.8.7" "${version_var}=9.8.7"
+    goes_on_listing "a 9-8-70 project" "${old} (container: ${app}-bidsapp-9-8-70)"
+    old=$(old_project "${app}_old_newname" "${app}-9.8.6" "${app}-bidsapp-9-8-6")
+    run_wrapper "${app}_old_newname" "$script" "9.8.7" "${version_var}=9.8.7"
+    goes_on_listing "${app}-9.8.6" "${old} (container: ${app}-bidsapp-9-8-6)"
+    # the layout before analysis_path "." keeps the containers under analysis/
+    old_project "${app}_old_analysis" "babs-${app}" "${app}-bidsapp-9-8-7" analysis/containers >/dev/null
+    run_wrapper "${app}_old_analysis" "$script" "9.8.7" "${version_var}=9.8.7"
+    stops_for "a same-version project in the analysis/ layout" "under an older folder name"
+    # no readable container: it may be this version
+    old_project "${app}_old_unknown" "babs-${app}_pub" none >/dev/null
+    run_wrapper "${app}_old_unknown" "$script" "9.8.7" "${version_var}=9.8.7"
+    stops_for "a project whose container cannot be read" "cannot tell which container"
+    [[ "$OUTPUT" == *"BABS_OUTPUT_DIR=\"$CASE_DIR/study/study-TEST/site-A/derivatives/${app}-9.8.7\""* ]] \
+        || fail "$script did not name the BABS_OUTPUT_DIR to go on with: $OUTPUT"
+    # a symlink to a same-version project is that project
+    old=$(old_project "${app}_old_link" "babs-${app}-9-8-7" "${app}-bidsapp-9-8-7")
+    mv "$old" "$(dirname "$old")/real-${app}"
+    ln -s "real-${app}" "$old"
+    run_wrapper "${app}_old_link" "$script" "9.8.7" "${version_var}=9.8.7"
+    stops_for "a symlink to a same-version project" "under an older folder name"
     old_project "${app}_old_override" "babs-${app}" "${app}-bidsapp-9-8-7" >/dev/null
     run_wrapper "${app}_old_override" "$script" "9.8.7" "${version_var}=9.8.7" \
         BABS_OUTPUT_DIR="$TEST_TMPDIR/sand box/second-${app}"
