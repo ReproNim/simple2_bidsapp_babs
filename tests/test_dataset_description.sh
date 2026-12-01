@@ -280,7 +280,10 @@ run_script "$PROJECT_DIR"
 [ "$STATUS" -ne 0 ] && [ ! -e "$PROJECT_DIR/dataset_description.json" ] || fail "a project without a container was accepted"
 
 make_project twocontainers ants-nidm 0.2.3
-git config -f "$PROJECT_DIR/containers/.datalad/config" datalad.containers.ants-nidm-bidsapp-0-2-2.image .datalad/environments/ants-nidm-bidsapp-0-2-2/image
+# the other container comes first in the config, so taking the first one is wrong
+cfg="$PROJECT_DIR/containers/.datalad/config"
+{ printf '[datalad "containers.ants-nidm-bidsapp-0-2-2"]\n\timage = .datalad/environments/ants-nidm-bidsapp-0-2-2/image\n'; cat "$cfg"; } > "$cfg.new"
+mv "$cfg.new" "$cfg"
 git -C "$PROJECT_DIR" -c user.name=T -c user.email=t@e commit -q -am "second container"
 run_script "$PROJECT_DIR"
 [ "$STATUS" -ne 0 ] && [ ! -e "$PROJECT_DIR/dataset_description.json" ] || fail "a project with two registered containers and no babs config was accepted"
