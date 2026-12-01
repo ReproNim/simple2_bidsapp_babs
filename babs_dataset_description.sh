@@ -17,12 +17,14 @@
 # code/post_babs.sh (all jobs finished and harvested), and with the babs
 # environment active. Its commit is outside code/, and post_babs.sh will not
 # replay local commits outside code/ over new job results: to harvest more
-# jobs later, first undo it with `git revert <its commit>` in the project,
-# harvest, then run this script again. Run with the babs environment active (it needs babs, datalad, git-annex, jq
+# jobs later, first undo every description commit since the last harvest
+# (e.g. `git revert --no-edit <first>^..HEAD` in the project), harvest, then
+# run this script again. Run with the babs environment active (it needs babs, datalad, git-annex, jq
 # and apptainer on PATH). It reads the app and its version from the container
 # registered under containers/ and checks them against the image's labels;
-# the input URLs come from .gitmodules (or --source-url; a path with no URI
-# scheme, which is what the wrappers record, is left out with a warning) and
+# the input URLs come from .gitmodules (or --source-url; a location with no
+# network scheme, which includes the paths the wrappers record, is left out
+# with a warning) and
 # their commits from HEAD; the BABS version is the babs on PATH. It stops when a piece is
 # missing.
 #
@@ -104,8 +106,12 @@ require_git_access() {   # $1 = repo path, $2 = label
 # ----------------------------------------------------------------------------
 # Arguments
 # ----------------------------------------------------------------------------
-# BIDS SourceDatasets URLs are URIs; a bare filesystem path has no scheme.
-has_scheme() { [[ "$1" =~ ^[A-Za-z][A-Za-z0-9+.-]*: ]]; }
+# BIDS SourceDatasets URLs are URIs, and this file is published: only network
+# locations are written. A bare path, file://, ria+file:// and scp-style
+# host:path all name storage that readers cannot reach.
+public_url() {
+    [[ "$1" =~ ^(https?|ria\+https?|ria\+ssh|ssh|git|s3)://[^/] || "$1" =~ ^(doi|osf):[^/] ]]
+}
 
 FORCE=no
 PROJECT_ARG=""
@@ -120,7 +126,7 @@ while [ $# -gt 0 ]; do
             [ -z "${SOURCE_URL_OVERRIDE[$src_path]+x}" ] || die "--source-url given twice for ${src_path}"
             [[ "$src_url" != =* ]] || die "--source-url: the URL for ${src_path} starts with '=' (write PATH=URL with one '=')"
             [[ ! "$src_url" =~ [[:space:][:cntrl:]] ]] || die "--source-url: the URL for ${src_path} holds whitespace or a control character"
-            has_scheme "$src_url" || die "--source-url: the URL for ${src_path} has no scheme (e.g. https://, ria+ssh://): '${src_url}'"
+            public_url "$src_url" || die "--source-url: the URL for ${src_path} is not a network URL (https://, http://, ria+https://, ria+http://, ria+ssh://, ssh://, git://, s3://, doi:, osf:): '${src_url}'"
             SOURCE_URL_OVERRIDE["$src_path"]="$src_url"
             shift ;;
         -h|--help) usage; exit 0 ;;
@@ -177,16 +183,17 @@ CONTAINER_CONFIG="containers/.datalad/config"
 [ -f "$CONTAINER_CONFIG" ] || die "${PROJECT_DIR}/${CONTAINER_CONFIG} not found: the project has no registered container (is containers/ checked out?)."
 mapfile -t container_keys < <(git config -f "$CONTAINER_CONFIG" --name-only --get-regexp '^datalad\.containers\..+\.image$')
 [ "${#container_keys[@]}" -gt 0 ] || die "no container registered in ${CONTAINER_CONFIG}."
-if [ "${#container_keys[@]}" -gt 1 ]; then
-    # Several versions can share a container dataset (two runs of a site on one
-    # RUN_DATE); babs records the one its jobs ran in code/babs_proj_config.yaml.
-    ran=$(awk '/^container:/ {c=1; next} c && /^[^[:space:]]/ {c=0} c && $1 == "name:" {gsub(/["'"'"']/, "", $2); print $2; exit}' \
+# Several versions can share a container dataset (two runs of a site on one
+# RUN_DATE); babs records the one its jobs ran in code/babs_proj_config.yaml.
+ran=$(awk '/^container:/ {c=1; next} c && /^[^[:space:]]/ {c=0} c && $1 == "name:" {gsub(/["'"'"']/, "", $2); print $2; exit}' \
           code/babs_proj_config.yaml 2>/dev/null || true)
-    [ -n "$ran" ] || die "${#container_keys[@]} containers are registered in ${CONTAINER_CONFIG}, and code/babs_proj_config.yaml names none of them under container: name:."
+if [ -n "$ran" ]; then
     key="datalad.containers.${ran}.image"
     printf '%s\n' "${container_keys[@]}" | grep -qxF -- "$key" \
         || die "code/babs_proj_config.yaml names container '${ran}', which is not registered in ${CONTAINER_CONFIG}."
     container_keys=("$key")
+elif [ "${#container_keys[@]}" -gt 1 ]; then
+    die "${#container_keys[@]} containers are registered in ${CONTAINER_CONFIG}, and code/babs_proj_config.yaml names none of them under container: name:."
 fi
 CONTAINER_NAME="${container_keys[0]#datalad.containers.}"
 CONTAINER_NAME="${CONTAINER_NAME%.image}"
@@ -264,12 +271,12 @@ while read -r key sub_path; do
     fi
     sub_commit=$(git ls-tree HEAD -- "$sub_path" | awk '$1 == "160000" {print $3}')
     [ -n "$sub_commit" ] || die "${sub_path} is in .gitmodules but HEAD records no commit for it."
-    if has_scheme "$sub_url"; then
+    if public_url "$sub_url"; then
         SOURCES=$(jq -c --argjson cur "$SOURCES" --arg u "$sub_url" --arg v "$sub_commit" -n '$cur + [{URL: $u, Version: $v}]')
     else
-        # a filesystem path (what the wrappers give babs) is not a URI and names
-        # internal storage: record the commit only
-        echo "WARNING: the URL of ${sub_path} in .gitmodules is a path, not a URI (${sub_url}); its SourceDatasets entry gets no URL. Pass --source-url ${sub_path}=<URL> to record where it is published." >&2
+        # a filesystem path (what the wrappers give babs) or another local
+        # location names internal storage: record the commit only
+        echo "WARNING: the URL of ${sub_path} in .gitmodules is not a network URL (${sub_url}); its SourceDatasets entry gets no URL. Pass --source-url ${sub_path}=<URL> to record where it is published." >&2
         SOURCES=$(jq -c --argjson cur "$SOURCES" --arg v "$sub_commit" -n '$cur + [{Version: $v}]')
     fi
     n_sources=$((n_sources + 1))

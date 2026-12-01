@@ -185,7 +185,7 @@ got:  $got"
     got=$(jq -c '.SourceDatasets' "$dd")
     # the .gitmodules URLs are paths, not URIs: commit only, with a warning
     want='[{"Version":"1111111111111111111111111111111111111111"},{"Version":"2222222222222222222222222222222222222222"}]'
-    case "$OUTPUT" in *"URL of sourcedata/BIDS in .gitmodules is a path, not a URI"*) ;; *) fail "$app: no warning about a path URL: $OUTPUT" ;; esac
+    case "$OUTPUT" in *"URL of sourcedata/BIDS in .gitmodules is not a network URL (/data/raw)"*) ;; *) fail "$app: no warning about a path URL: $OUTPUT" ;; esac
     [ "$(jq -r '.GeneratedBy[1].Description' "$dd")" = "babs version installed when this description was written; the project does not record the version that ran its jobs." ] \
         || fail "$app: wrong BABS description"
     [ "$got" = "$want" ] || fail "$app: wrong SourceDatasets.
@@ -388,6 +388,39 @@ got:  $got"
 make_project override_noscheme ants-nidm 0.2.3
 run_script --source-url sourcedata/BIDS=/published/raw "$PROJECT_DIR"
 [ "$STATUS" -ne 0 ] && [ ! -e "$PROJECT_DIR/dataset_description.json" ] || fail "--source-url with no URI scheme was accepted"
+# local locations are not published, from --source-url or from .gitmodules
+n=0
+for local in "file:///published/raw" "ria+file:///store#~raw" "login.example.edu:/data/raw"; do
+    n=$((n + 1))
+    make_project "override_local_$n" ants-nidm 0.2.3
+    run_script --source-url "sourcedata/BIDS=$local" "$PROJECT_DIR"
+    [ "$STATUS" -ne 0 ] && [ ! -e "$PROJECT_DIR/dataset_description.json" ] || fail "--source-url $local was accepted"
+    make_project "gitmodules_local_$n" ants-nidm 0.2.3
+    git -C "$PROJECT_DIR" config -f .gitmodules submodule.sourcedata/BIDS.url "$local"
+    git -C "$PROJECT_DIR" -c user.name=T -c user.email=t@e commit -q -am "local url"
+    run_script "$PROJECT_DIR"
+    [ "$STATUS" -eq 0 ] && [ "$(jq -c '.SourceDatasets[0] | keys' "$PROJECT_DIR/dataset_description.json")" = '["Version"]' ] \
+        || fail "a .gitmodules URL $local was published (exit $STATUS): $OUTPUT"
+done
+for public in "https://example.org/x" "ria+ssh://host.example/store#~raw" "ria+https://host.example/store#~raw" "doi:10.18112/x"; do
+    make_project "gitmodules_public" ants-nidm 0.2.3
+    git -C "$PROJECT_DIR" config -f .gitmodules submodule.sourcedata/BIDS.url "$public"
+    git -C "$PROJECT_DIR" -c user.name=T -c user.email=t@e commit -q -am "public url"
+    run_script "$PROJECT_DIR"
+    [ "$STATUS" -eq 0 ] && [ "$(jq -r '.SourceDatasets[0].URL' "$PROJECT_DIR/dataset_description.json")" = "$public" ] \
+        || fail "a .gitmodules URL $public was not published (exit $STATUS): $OUTPUT"
+    rm -rf "$CASE_DIR"
+done
+
+# one container, but babs_proj_config.yaml names another: refused
+make_project onemismatch ants-nidm 0.2.3
+mkdir -p "$PROJECT_DIR/code"
+printf "container:\n  name: 'ants-nidm-bidsapp-0-2-2'\n" > "$PROJECT_DIR/code/babs_proj_config.yaml"
+git -C "$PROJECT_DIR" add code/babs_proj_config.yaml
+git -C "$PROJECT_DIR" -c user.name=T -c user.email=t@e commit -q -m "babs config"
+run_script "$PROJECT_DIR"
+[ "$STATUS" -ne 0 ] && [ ! -e "$PROJECT_DIR/dataset_description.json" ] || fail "a babs config naming another container than the one registered was accepted"
+
 make_project override_bad ants-nidm 0.2.3
 run_script --source-url sourcedata/NOPE=https://example.org/x "$PROJECT_DIR"
 [ "$STATUS" -ne 0 ] && [ ! -e "$PROJECT_DIR/dataset_description.json" ] || fail "--source-url for an unknown input was accepted"
