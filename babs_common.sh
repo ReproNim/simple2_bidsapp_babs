@@ -618,7 +618,11 @@ babs_nidm_origin() {
 # The project must live beside the other derivatives (that is where the study
 # layout expects results to land), NOT in scratch: scratch is only the compute
 # space, and a project created there is invisible to anything reading the study.
-# Usage: babs_study_output_dir <dataset_name> <site_name> <app_name>
+# The folder is named <app>-<version> (e.g. ants-nidm-0.2.4): the version is the
+# one that picks the image, container and zip suffix, so the name says what ran.
+# Runs before this layout were named babs-<app>[-x-y-z]; babs_check_older_projects
+# looks at those (and at other versions' <app>-<version> folders) before a run.
+# Usage: babs_study_output_dir <dataset_name> <site_name> <app_name> <version>
 babs_study_output_dir() {
     # BABS_OUTPUT_DIR wins when set: it places the project at an arbitrary path.
     # Renaming after `babs init` is not a simple `mv`: babs bakes absolute paths
@@ -628,16 +632,23 @@ babs_study_output_dir() {
         echo "$BABS_OUTPUT_DIR"
         return
     fi
-    # Default is UNDATED: the project's own git history carries every date that
-    # matters, and a date suffix in the folder name is what previously left the
-    # study with parallel half-runs (babs-freesurfer-nidm_aug20 + _aug26) that
-    # then had to be hand-merged and renamed. RUN_DATE still stamps the scratch
-    # run dir, the compute space, the log file and the SLURM job name, which are
-    # per-attempt rather than part of the deliverable. If a project already
-    # exists here, the wrapper stops (babs_check_no_project) -- deliberately:
-    # resuming a site is `babs submit` in its project, and redoing it is a
-    # decision, made explicit via BABS_OUTPUT_DIR.
-    echo "${DATALAD_SET_DIR}/${1}/site-${2}/derivatives/babs-${3}"
+    local version="${4:-}"
+    if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+        echo "ERROR: the project folder name needs the app version (ANTS_VERSION, FS_VERSION or MRIQC_VERSION) as X.Y.Z, got '${version}'" >&2
+        return 1
+    fi
+    # Default is <app>-<version> with no date: the project's own git history
+    # carries every date that matters, and a date suffix is what previously left
+    # the study with parallel half-runs (babs-freesurfer-nidm_aug20 + _aug26)
+    # that then had to be hand-merged and renamed. RUN_DATE still stamps the
+    # scratch run dir, the compute space, the log file and the SLURM job name,
+    # which are per-attempt rather than part of the deliverable. A new version
+    # is a new folder, so it never collides with an earlier version's project.
+    # If a project already exists here, the wrapper stops
+    # (babs_check_no_project) -- deliberately: resuming a site is `babs submit`
+    # in its project, and redoing the same version is a decision, made
+    # explicit via BABS_OUTPUT_DIR.
+    echo "${DATALAD_SET_DIR}/${1}/site-${2}/derivatives/${3}-${version}"
 }
 
 # Check NIDM directory for incremental building
@@ -735,6 +746,65 @@ babs_check_no_project() {
             echo "  Set BABS_OUTPUT_DIR to an absolute path that does not exist yet." >&2
         fi
         exit 1
+    fi
+}
+
+# Look for this app's other BABS projects at the site before making a new one.
+# babs_check_no_project only sees the folder this run would create, and older
+# runs used other names (babs-<app>, babs-<app>-x-y-z, babs-<app>_<date>). A
+# project whose registered container is this run's container already runs this
+# version: stop, as for an existing project at the default path. So does one
+# whose container cannot be read (no containers dataset, an unreadable config,
+# or a copy of a project), since it may be the same version. Projects of other
+# versions are listed and kept; the new version gets its own folder. The
+# container is read from containers/ (analysis_path ".") or analysis/containers/
+# (the layout before it). Skipped when BABS_OUTPUT_DIR is set: the path is then
+# an explicit choice.
+# Usage: babs_check_older_projects <dataset_name> <site_name> <app_name> <container_name> <output_dir>
+babs_check_older_projects() {
+    [ -n "${BABS_OUTPUT_DIR:-}" ] && return 0
+    local app="$3" container_name="$4" output_dir="$5"
+    local derivs="${DATALAD_SET_DIR}/${1}/site-${2}/derivatives"
+    local dir cfg names same=() unknown=() other=()
+    [ -d "$derivs" ] || return 0
+    shopt -s nullglob
+    for dir in "$derivs/babs-${app}" "$derivs/babs-${app}"[-_]* "$derivs/${app}"-[0-9]*; do
+        # a symlink is followed: it may name the same project under another name
+        [ -d "$dir/.babs" ] || continue
+        names=""
+        for cfg in "$dir/containers/.datalad/config" "$dir/analysis/containers/.datalad/config"; do
+            names=$(git config -f "$cfg" --name-only \
+                        --get-regexp '^datalad\.containers\..*\.image$' 2>/dev/null \
+                    | sed -e 's/^datalad\.containers\.//' -e 's/\.image$//' | paste -sd, -)
+            [ -n "$names" ] && break
+        done
+        if [ -z "$names" ]; then
+            unknown+=("$dir")
+        elif [[ ",${names}," == *",${container_name},"* ]]; then
+            same+=("$dir")
+        else
+            other+=("${dir} (container: ${names})")
+        fi
+    done
+    shopt -u nullglob
+    if [ "${#same[@]}" -gt 0 ]; then
+        echo "ERROR: a BABS project for ${container_name} already exists at this site, under an older folder name:" >&2
+        printf '  %s\n' "${same[@]}" >&2
+        echo "  To submit more of its jobs: cd \"${same[0]}\" && babs submit" >&2
+        echo "  If that folder is a copy of a project rather than the project, or to build a second" >&2
+        echo "  project of this version anyway, set BABS_OUTPUT_DIR=\"${output_dir}\" (or another new path)." >&2
+        exit 1
+    fi
+    if [ "${#unknown[@]}" -gt 0 ]; then
+        echo "ERROR: cannot tell which container these ${app} projects at this site register, so they may run this version (${container_name}):" >&2
+        printf '  %s\n' "${unknown[@]}" >&2
+        echo "  (no containers/.datalad/config or analysis/containers/.datalad/config could be read; a copy of a project often has none.)" >&2
+        echo "  If none of them runs ${container_name}, set BABS_OUTPUT_DIR=\"${output_dir}\" to go on." >&2
+        exit 1
+    fi
+    if [ "${#other[@]}" -gt 0 ]; then
+        echo "Other ${app} projects at this site, kept as they are; this run makes its own folder:"
+        printf '  %s\n' "${other[@]}"
     fi
 }
 
