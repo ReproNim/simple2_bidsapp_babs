@@ -185,7 +185,7 @@ got:  $got"
     got=$(jq -c '.SourceDatasets' "$dd")
     # the .gitmodules URLs are paths, not URIs: commit only, with a warning
     want='[{"Version":"1111111111111111111111111111111111111111"},{"Version":"2222222222222222222222222222222222222222"}]'
-    case "$OUTPUT" in *"URL of sourcedata/BIDS in .gitmodules is not a network URL (/data/raw)"*) ;; *) fail "$app: no warning about a path URL: $OUTPUT" ;; esac
+    case "$OUTPUT" in *"URL of sourcedata/BIDS in .gitmodules is not a network URL without credentials"*) ;; *) fail "$app: no warning about a path URL: $OUTPUT" ;; esac
     [ "$(jq -r '.GeneratedBy[1].Description' "$dd")" = "babs version installed when this description was written; the project does not record the version that ran its jobs." ] \
         || fail "$app: wrong BABS description"
     [ "$got" = "$want" ] || fail "$app: wrong SourceDatasets.
@@ -390,7 +390,8 @@ run_script --source-url sourcedata/BIDS=/published/raw "$PROJECT_DIR"
 [ "$STATUS" -ne 0 ] && [ ! -e "$PROJECT_DIR/dataset_description.json" ] || fail "--source-url with no URI scheme was accepted"
 # local locations are not published, from --source-url or from .gitmodules
 n=0
-for local in "file:///published/raw" "ria+file:///store#~raw" "login.example.edu:/data/raw"; do
+for local in "file:///published/raw" "ria+file:///store#~raw" "login.example.edu:/data/raw" \
+             "https://user:ghp_secret@github.com/o/r" "git@github.com:o/r.git" "datalad-annex::https://example.org/x"; do
     n=$((n + 1))
     make_project "override_local_$n" ants-nidm 0.2.3
     run_script --source-url "sourcedata/BIDS=$local" "$PROJECT_DIR"
@@ -401,16 +402,28 @@ for local in "file:///published/raw" "ria+file:///store#~raw" "login.example.edu
     run_script "$PROJECT_DIR"
     [ "$STATUS" -eq 0 ] && [ "$(jq -c '.SourceDatasets[0] | keys' "$PROJECT_DIR/dataset_description.json")" = '["Version"]' ] \
         || fail "a .gitmodules URL $local was published (exit $STATUS): $OUTPUT"
+    [[ "$OUTPUT" != *ghp_secret* ]] || fail "the warning printed a credential: $OUTPUT"
 done
-for public in "https://example.org/x" "ria+ssh://host.example/store#~raw" "ria+https://host.example/store#~raw" "doi:10.18112/x"; do
+for public in "https://example.org/x" "HTTPS://example.org/x" "ria+ssh://host.example/store#~raw" "ria+https://host.example/store#~raw" "osf://abc12"; do
     make_project "gitmodules_public" ants-nidm 0.2.3
     git -C "$PROJECT_DIR" config -f .gitmodules submodule.sourcedata/BIDS.url "$public"
     git -C "$PROJECT_DIR" -c user.name=T -c user.email=t@e commit -q -am "public url"
     run_script "$PROJECT_DIR"
     [ "$STATUS" -eq 0 ] && [ "$(jq -r '.SourceDatasets[0].URL' "$PROJECT_DIR/dataset_description.json")" = "$public" ] \
         || fail "a .gitmodules URL $public was not published (exit $STATUS): $OUTPUT"
+    case "$public" in
+        *ssh://*) [[ "$OUTPUT" == *"is an ssh location"* ]] || fail "no warning for an ssh URL: $OUTPUT" ;;
+        *) [[ "$OUTPUT" != *"is an ssh location"* ]] || fail "an ssh warning for $public: $OUTPUT" ;;
+    esac
     rm -rf "$CASE_DIR"
 done
+# a DOI goes into the DOI key
+make_project gitmodules_doi ants-nidm 0.2.3
+git -C "$PROJECT_DIR" config -f .gitmodules submodule.sourcedata/BIDS.url "doi:10.18112/x"
+git -C "$PROJECT_DIR" -c user.name=T -c user.email=t@e commit -q -am "doi"
+run_script "$PROJECT_DIR"
+[ "$STATUS" -eq 0 ] && [ "$(jq -c '.SourceDatasets[0]' "$PROJECT_DIR/dataset_description.json")" = '{"DOI":"doi:10.18112/x","Version":"1111111111111111111111111111111111111111"}' ] \
+    || fail "a doi: was not written as DOI (exit $STATUS): $(jq -c '.SourceDatasets' "$PROJECT_DIR/dataset_description.json" 2>&1)"
 
 # one container, but babs_proj_config.yaml names another: refused
 make_project onemismatch ants-nidm 0.2.3

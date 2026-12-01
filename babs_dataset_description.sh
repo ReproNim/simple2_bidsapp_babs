@@ -108,9 +108,13 @@ require_git_access() {   # $1 = repo path, $2 = label
 # ----------------------------------------------------------------------------
 # BIDS SourceDatasets URLs are URIs, and this file is published: only network
 # locations are written. A bare path, file://, ria+file:// and scp-style
-# host:path all name storage that readers cannot reach.
+# host:path all name storage that readers cannot reach, and a URL with a
+# password or token in it would publish the secret. Schemes are matched
+# without regard to case.
 public_url() {
-    [[ "$1" =~ ^(https?|ria\+https?|ria\+ssh|ssh|git|s3)://[^/] || "$1" =~ ^(doi|osf):[^/] ]]
+    local u="${1,,}"
+    [[ "$u" =~ ^[a-z+]+://[^/@]*:[^/@]*@ ]] && return 1
+    [[ "$u" =~ ^(https?|ria\+https?|ria\+ssh|ssh|git|s3|osf)://[^/] || "$u" =~ ^doi:[^/] ]]
 }
 
 FORCE=no
@@ -126,7 +130,7 @@ while [ $# -gt 0 ]; do
             [ -z "${SOURCE_URL_OVERRIDE[$src_path]+x}" ] || die "--source-url given twice for ${src_path}"
             [[ "$src_url" != =* ]] || die "--source-url: the URL for ${src_path} starts with '=' (write PATH=URL with one '=')"
             [[ ! "$src_url" =~ [[:space:][:cntrl:]] ]] || die "--source-url: the URL for ${src_path} holds whitespace or a control character"
-            public_url "$src_url" || die "--source-url: the URL for ${src_path} is not a network URL (https://, http://, ria+https://, ria+http://, ria+ssh://, ssh://, git://, s3://, doi:, osf:): '${src_url}'"
+            public_url "$src_url" || die "--source-url: the URL for ${src_path} is not a network URL without credentials (https://, http://, ria+https://, ria+http://, ria+ssh://, ssh://, git://, s3://, osf://, doi:): '${src_url}'"
             SOURCE_URL_OVERRIDE["$src_path"]="$src_url"
             shift ;;
         -h|--help) usage; exit 0 ;;
@@ -265,18 +269,26 @@ while read -r key sub_path; do
     sub_name="${key#submodule.}"
     sub_name="${sub_name%.path}"
     sub_url=$(git config -f .gitmodules "submodule.${sub_name}.url") || die ".gitmodules records no url for ${sub_path}."
+    from_option=no
     if [ -n "${SOURCE_URL_OVERRIDE[$sub_path]+x}" ]; then
         sub_url="${SOURCE_URL_OVERRIDE[$sub_path]}"
         unset 'SOURCE_URL_OVERRIDE[$sub_path]'
+        from_option=yes
     fi
     sub_commit=$(git ls-tree HEAD -- "$sub_path" | awk '$1 == "160000" {print $3}')
     [ -n "$sub_commit" ] || die "${sub_path} is in .gitmodules but HEAD records no commit for it."
-    if public_url "$sub_url"; then
+    if public_url "$sub_url" && [[ "${sub_url,,}" == doi:* ]]; then
+        # BIDS has a DOI key of its own
+        SOURCES=$(jq -c --argjson cur "$SOURCES" --arg d "$sub_url" --arg v "$sub_commit" -n '$cur + [{DOI: $d, Version: $v}]')
+    elif public_url "$sub_url"; then
+        if [ "$from_option" = no ] && [[ "${sub_url,,}" =~ ^(ria\+)?ssh:// ]]; then
+            echo "WARNING: the URL of ${sub_path} in .gitmodules is an ssh location (${sub_url}); it is published with its host and path. Pass --source-url ${sub_path}=<URL> if that store is not public." >&2
+        fi
         SOURCES=$(jq -c --argjson cur "$SOURCES" --arg u "$sub_url" --arg v "$sub_commit" -n '$cur + [{URL: $u, Version: $v}]')
     else
-        # a filesystem path (what the wrappers give babs) or another local
-        # location names internal storage: record the commit only
-        echo "WARNING: the URL of ${sub_path} in .gitmodules is not a network URL (${sub_url}); its SourceDatasets entry gets no URL. Pass --source-url ${sub_path}=<URL> to record where it is published." >&2
+        # a filesystem path (what the wrappers give babs), another local
+        # location or a URL with credentials: record the commit only
+        echo "WARNING: the URL of ${sub_path} in .gitmodules is not a network URL without credentials; its SourceDatasets entry gets no URL. Pass --source-url ${sub_path}=<URL> to record where it is published." >&2
         SOURCES=$(jq -c --argjson cur "$SOURCES" --arg v "$sub_commit" -n '$cur + [{Version: $v}]')
     fi
     n_sources=$((n_sources + 1))
