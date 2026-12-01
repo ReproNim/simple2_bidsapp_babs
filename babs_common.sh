@@ -610,8 +610,8 @@ babs_nidm_origin() {
 # space, and a project created there is invisible to anything reading the study.
 # The folder is named <app>-<version> (e.g. ants-nidm-0.2.4): the version is the
 # one that picks the image, container and zip suffix, so the name says what ran.
-# Runs before this layout were named babs-<app>[-x-y-z]; those folders stay
-# valid targets through BABS_OUTPUT_DIR.
+# Runs before this layout were named babs-<app>[-x-y-z]; babs_check_older_projects
+# looks at those (and at other versions' <app>-<version> folders) before a run.
 # Usage: babs_study_output_dir <dataset_name> <site_name> <app_name> <version>
 babs_study_output_dir() {
     # BABS_OUTPUT_DIR wins when set: it places the project at an arbitrary path.
@@ -624,7 +624,7 @@ babs_study_output_dir() {
     fi
     local version="${4:-}"
     if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-        echo "ERROR: the project folder name needs the app version as X.Y.Z, got '${version}'" >&2
+        echo "ERROR: the project folder name needs the app version (ANTS_VERSION, FS_VERSION or MRIQC_VERSION) as X.Y.Z, got '${version}'" >&2
         return 1
     fi
     # Default is <app>-<version> with no date: the project's own git history
@@ -736,6 +736,46 @@ babs_check_no_project() {
             echo "  Set BABS_OUTPUT_DIR to an absolute path that does not exist yet." >&2
         fi
         exit 1
+    fi
+}
+
+# Look for this app's other BABS projects at the site before making a new one.
+# babs_check_no_project only sees the folder this run would create, and older
+# runs used other names (babs-<app>, babs-<app>-x-y-z, babs-<app>_<date>). A
+# project whose registered container is this run's container already runs this
+# version: stop, as for an existing project at the default path. Projects of
+# other versions are listed and kept; the new version gets its own folder.
+# Skipped when BABS_OUTPUT_DIR is set: the path is then an explicit choice.
+# Usage: babs_check_older_projects <dataset_name> <site_name> <app_name> <container_name>
+babs_check_older_projects() {
+    [ -n "${BABS_OUTPUT_DIR:-}" ] && return 0
+    local app="$3" container_name="$4"
+    local derivs="${DATALAD_SET_DIR}/${1}/site-${2}/derivatives"
+    local dir names same=() other=()
+    [ -d "$derivs" ] || return 0
+    shopt -s nullglob
+    for dir in "$derivs/babs-${app}" "$derivs/babs-${app}"[-_]* "$derivs/${app}"-[0-9]*; do
+        [ -d "$dir/.babs" ] && [ ! -L "$dir" ] || continue
+        names=$(git config -f "$dir/containers/.datalad/config" --name-only \
+                    --get-regexp '^datalad\.containers\..*\.image$' 2>/dev/null \
+                | sed -e 's/^datalad\.containers\.//' -e 's/\.image$//' | paste -sd, -)
+        if [[ ",${names}," == *",${container_name},"* ]]; then
+            same+=("$dir")
+        else
+            other+=("${dir} (container: ${names:-unknown})")
+        fi
+    done
+    shopt -u nullglob
+    if [ "${#same[@]}" -gt 0 ]; then
+        echo "ERROR: a BABS project for ${container_name} already exists at this site, under an older folder name:" >&2
+        printf '  %s\n' "${same[@]}" >&2
+        echo "  To submit more of its jobs: cd \"${same[0]}\" && babs submit" >&2
+        echo "  To build a second project of the same version, set BABS_OUTPUT_DIR to a new absolute path." >&2
+        exit 1
+    fi
+    if [ "${#other[@]}" -gt 0 ]; then
+        echo "Other ${app} projects at this site, kept as they are; this run makes its own folder:"
+        printf '  %s\n' "${other[@]}"
     fi
 }
 

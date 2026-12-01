@@ -549,6 +549,45 @@ $(ls "$(derivs)" 2>&1)"
     fi
 done
 
+# A project under an older folder name (babs-<app>, babs-<app>-x-y-z) that
+# runs this version stops the run, as one at the default path does; one of
+# another version is listed and kept, and BABS_OUTPUT_DIR skips the look.
+old_project() {  # <case> <folder> <container name>
+    local d="$TEST_TMPDIR/sand box/$1/study/study-TEST/site-A/derivatives/$2"
+    mkdir -p "$d/.babs" "$d/containers/.datalad"
+    printf '[datalad "containers.%s"]\n\timage = .datalad/environments/%s/image\n' "$3" "$3" \
+        > "$d/containers/.datalad/config"
+    echo "$d"
+}
+for entry in "${wrappers[@]}"; do
+    read -r script version_var <<< "$entry"
+    app="${script%_babs_script.sh}"
+    for folder in "babs-${app}" "babs-${app}-9-8-7"; do
+        old=$(old_project "${app}_old_same_${folder}" "$folder" "${app}-bidsapp-9-8-7")
+        run_wrapper "${app}_old_same_${folder}" "$script" "9.8.7" "${version_var}=9.8.7"
+        if [ "$STATUS" -eq 0 ] || grep -q '^babs-init' "$CASE_DIR/stub/calls.log" \
+            || [[ "$OUTPUT" != *"already exists at this site, under an older folder name"* ]] \
+            || [[ "$OUTPUT" != *"cd \"${old}\" && babs submit"* ]]; then
+            fail "$script made a second ${app}-bidsapp-9-8-7 project beside ${folder} (exit $STATUS):
+$OUTPUT"
+        fi
+    done
+    old=$(old_project "${app}_old_other" "babs-${app}" "${app}-bidsapp-9-8-6")
+    run_wrapper "${app}_old_other" "$script" "9.8.7" "${version_var}=9.8.7"
+    if [ "$STATUS" -ne 0 ] || [ ! -d "$CASE_DIR/study/study-TEST/site-A/derivatives/${app}-9.8.7/.babs" ] \
+        || [[ "$OUTPUT" != *"${old} (container: ${app}-bidsapp-9-8-6)"* ]]; then
+        fail "$script did not list babs-${app} of another version and go on (exit $STATUS):
+$OUTPUT"
+    fi
+    old_project "${app}_old_override" "babs-${app}" "${app}-bidsapp-9-8-7" >/dev/null
+    run_wrapper "${app}_old_override" "$script" "9.8.7" "${version_var}=9.8.7" \
+        BABS_OUTPUT_DIR="$TEST_TMPDIR/sand box/second-${app}"
+    if [ "$STATUS" -ne 0 ] || [ ! -d "$TEST_TMPDIR/sand box/second-${app}/.babs" ]; then
+        fail "$script with BABS_OUTPUT_DIR was stopped by babs-${app} of the same version (exit $STATUS):
+$OUTPUT"
+    fi
+done
+
 # The third argument reaches babs and the config. Each wrapper must hand the
 # processing level to babs init and add the session placeholder only for a
 # session-wise project; a wrapper that drops the argument runs subject-wise.
