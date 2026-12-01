@@ -93,8 +93,9 @@ RUN_DIR="${SCRATCH_DIR}/${DATASET_NAME}_site-${SITE_NAME}_${RUN_DATE}"
 COMPUTE_DIR="${SCRATCH_DIR_COMPUTE}/freesurfer-nidm_compute_${RUN_DATE}"
 
 # Stop before any image is copied if this site already has a project.
-OUTPUT_DIR="$(babs_study_output_dir "$DATASET_NAME" "$SITE_NAME" "freesurfer-nidm")"
+OUTPUT_DIR="$(babs_study_output_dir "$DATASET_NAME" "$SITE_NAME" "freesurfer-nidm" "$FS_VERSION")" || exit 1
 babs_check_no_project "$OUTPUT_DIR"
+babs_check_older_projects "$DATASET_NAME" "$SITE_NAME" "freesurfer-nidm" "$CONTAINER_NAME" "$OUTPUT_DIR"
 
 mkdir -p "$RUN_DIR" "$COMPUTE_DIR" || exit 1
 cd "$RUN_DIR" || exit 1
