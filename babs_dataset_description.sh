@@ -13,12 +13,17 @@
 #                 subdataset at PATH (e.g. sourcedata/BIDS), for when the
 #                 input is published at a different address; repeatable
 #
-# Run it once per project, after the study's harvest script (code/post_babs.sh)
-# and with the babs environment active (it needs babs, datalad, git-annex, jq
+# Run it once per project, after the last harvest by the study's
+# code/post_babs.sh (all jobs finished and harvested), and with the babs
+# environment active. Its commit is outside code/, and post_babs.sh will not
+# replay local commits outside code/ over new job results: to harvest more
+# jobs later, first undo it with `git revert <its commit>` in the project,
+# harvest, then run this script again. Run with the babs environment active (it needs babs, datalad, git-annex, jq
 # and apptainer on PATH). It reads the app and its version from the container
 # registered under containers/ and checks them against the image's labels;
-# the input URLs come from .gitmodules (or --source-url) and their commits
-# from HEAD; the BABS version is the babs on PATH. It stops when a piece is
+# the input URLs come from .gitmodules (or --source-url; a path with no URI
+# scheme, which is what the wrappers record, is left out with a warning) and
+# their commits from HEAD; the BABS version is the babs on PATH. It stops when a piece is
 # missing.
 #
 # Supported: projects built from images that carry org.opencontainers.image.*
@@ -99,6 +104,9 @@ require_git_access() {   # $1 = repo path, $2 = label
 # ----------------------------------------------------------------------------
 # Arguments
 # ----------------------------------------------------------------------------
+# BIDS SourceDatasets URLs are URIs; a bare filesystem path has no scheme.
+has_scheme() { [[ "$1" =~ ^[A-Za-z][A-Za-z0-9+.-]*: ]]; }
+
 FORCE=no
 PROJECT_ARG=""
 declare -A SOURCE_URL_OVERRIDE=()
@@ -112,6 +120,7 @@ while [ $# -gt 0 ]; do
             [ -z "${SOURCE_URL_OVERRIDE[$src_path]+x}" ] || die "--source-url given twice for ${src_path}"
             [[ "$src_url" != =* ]] || die "--source-url: the URL for ${src_path} starts with '=' (write PATH=URL with one '=')"
             [[ ! "$src_url" =~ [[:space:][:cntrl:]] ]] || die "--source-url: the URL for ${src_path} holds whitespace or a control character"
+            has_scheme "$src_url" || die "--source-url: the URL for ${src_path} has no scheme (e.g. https://, ria+ssh://): '${src_url}'"
             SOURCE_URL_OVERRIDE["$src_path"]="$src_url"
             shift ;;
         -h|--help) usage; exit 0 ;;
@@ -139,7 +148,7 @@ done
 command -v git-annex >/dev/null 2>&1 || die "git-annex not found on PATH. These datasets set filter.annex.process; without git-annex, git can empty tracked files. Activate the babs environment."
 
 require_git_access "$PROJECT_DIR" "project"
-if [ -n "$SITE_DIR" ] && [ -d "$SITE_DIR/.git" ]; then
+if [ -n "$SITE_DIR" ] && [ -e "$SITE_DIR/.git" ]; then
     require_git_access "$SITE_DIR" "site dataset"
 fi
 
@@ -167,7 +176,18 @@ fi
 CONTAINER_CONFIG="containers/.datalad/config"
 [ -f "$CONTAINER_CONFIG" ] || die "${PROJECT_DIR}/${CONTAINER_CONFIG} not found: the project has no registered container (is containers/ checked out?)."
 mapfile -t container_keys < <(git config -f "$CONTAINER_CONFIG" --name-only --get-regexp '^datalad\.containers\..+\.image$')
-[ "${#container_keys[@]}" -eq 1 ] || die "expected one container in ${CONTAINER_CONFIG}, found ${#container_keys[@]}."
+[ "${#container_keys[@]}" -gt 0 ] || die "no container registered in ${CONTAINER_CONFIG}."
+if [ "${#container_keys[@]}" -gt 1 ]; then
+    # Several versions can share a container dataset (two runs of a site on one
+    # RUN_DATE); babs records the one its jobs ran in code/babs_proj_config.yaml.
+    ran=$(awk '/^container:/ {c=1; next} c && /^[^[:space:]]/ {c=0} c && $1 == "name:" {gsub(/["'"'"']/, "", $2); print $2; exit}' \
+          code/babs_proj_config.yaml 2>/dev/null || true)
+    [ -n "$ran" ] || die "${#container_keys[@]} containers are registered in ${CONTAINER_CONFIG}, and code/babs_proj_config.yaml names none of them under container: name:."
+    key="datalad.containers.${ran}.image"
+    printf '%s\n' "${container_keys[@]}" | grep -qxF -- "$key" \
+        || die "code/babs_proj_config.yaml names container '${ran}', which is not registered in ${CONTAINER_CONFIG}."
+    container_keys=("$key")
+fi
 CONTAINER_NAME="${container_keys[0]#datalad.containers.}"
 CONTAINER_NAME="${CONTAINER_NAME%.image}"
 IMAGE_REL=$(git config -f "$CONTAINER_CONFIG" "${container_keys[0]}")
@@ -183,6 +203,11 @@ if [[ "$PROJECT_NAME" != *"$APP_NAME"* ]]; then
     die "the project directory is named '${PROJECT_NAME}', which does not contain the app name '${APP_NAME}'. BIDS requires the first GeneratedBy Name to be part of the derivative directory name; name the directory ${APP_NAME}-${APP_VERSION}."
 fi
 
+# A folder named <app>-X.Y.Z must hold that version.
+if [[ "$PROJECT_NAME" =~ ^${APP_NAME}-([0-9]+\.[0-9]+\.[0-9]+)$ ]] && [ "${BASH_REMATCH[1]}" != "$APP_VERSION" ]; then
+    die "the project directory ${PROJECT_NAME} is named for version ${BASH_REMATCH[1]}, but its container is ${APP_VERSION}."
+fi
+
 # The image: read its labels and check them against the container's name.
 IMAGE_PATH="containers/${IMAGE_REL}"
 [ -e "$IMAGE_PATH" ] || die "the container image ${PROJECT_DIR}/${IMAGE_PATH} has no content here. Fetch it (datalad get ${IMAGE_PATH}); its labels are recorded in the description."
@@ -190,7 +215,7 @@ LABEL_SOURCE=$(babs_image_label "$IMAGE_PATH" org.opencontainers.image.source) |
 LABEL_VERSION=$(babs_image_label "$IMAGE_PATH" org.opencontainers.image.version) || die "apptainer cannot read ${IMAGE_PATH}."
 LABEL_REVISION=$(babs_image_label "$IMAGE_PATH" org.opencontainers.image.revision) || die "apptainer cannot read ${IMAGE_PATH}."
 if [ -z "$LABEL_SOURCE" ]; then
-    die "${IMAGE_PATH} has no org.opencontainers.image.source label, so it cannot be tied to ${CODE_URL}. Images built before the PyNIDM 5 releases (ants-nidm 0.2.3, freesurfer-nidm 0.1.4, mriqc-nidm 0.1.5) carry no such label, and projects built from them are not supported by this script."
+    die "${IMAGE_PATH} has no org.opencontainers.image.source label, so it cannot be tied to ${CODE_URL}. Images built without that label (older releases of some apps) are not supported by this script."
 fi
 # Compare the whole repository URL, not its last part: another owner's fork
 # of the same repository name must not pass.
@@ -208,7 +233,7 @@ LABEL_SOURCE="${LABEL_SOURCE%.git}"
 [ "$LABEL_VERSION" = "$APP_VERSION" ] || die "${IMAGE_PATH} is labelled version '${LABEL_VERSION}', but the container is named for ${APP_VERSION}."
 # The wrappers register ${repo}-${version}.sif under this container name.
 IMAGE_TAG="${CODE_URL##*/}-${APP_VERSION}.sif"
-if [ -n "$LABEL_REVISION" ]; then
+if [ -n "$LABEL_REVISION" ] && [ "${LABEL_REVISION,,}" != unknown ]; then
     APP_DESCRIPTION="Image ${IMAGE_TAG} built from ${LABEL_SOURCE} at revision ${LABEL_REVISION}."
 else
     APP_DESCRIPTION="Image ${IMAGE_TAG} built from ${LABEL_SOURCE}."
@@ -221,7 +246,7 @@ babs_rc=0
 babs_out=$(babs --version 2>&1) || babs_rc=$?
 [ "$babs_rc" -eq 0 ] || die "'babs --version' failed (exit ${babs_rc}): ${babs_out:-no output}"
 BABS_VERSION=$(tail -1 <<< "$babs_out" | sed -E 's/^babs +//; s/^v//')
-BABS_DESCRIPTION="babs version installed when this description was written; the jobs' version is in the project history."
+BABS_DESCRIPTION="babs version installed when this description was written; the project does not record the version that ran its jobs."
 [[ "$BABS_VERSION" =~ ^[0-9][0-9A-Za-z.+_-]*$ ]] || die "could not read a version from 'babs --version' (got '${BABS_VERSION}')."
 
 # Inputs: one entry per subdataset under sourcedata/, at the commit the
@@ -239,7 +264,14 @@ while read -r key sub_path; do
     fi
     sub_commit=$(git ls-tree HEAD -- "$sub_path" | awk '$1 == "160000" {print $3}')
     [ -n "$sub_commit" ] || die "${sub_path} is in .gitmodules but HEAD records no commit for it."
-    SOURCES=$(jq -c --argjson cur "$SOURCES" --arg u "$sub_url" --arg v "$sub_commit" -n '$cur + [{URL: $u, Version: $v}]')
+    if has_scheme "$sub_url"; then
+        SOURCES=$(jq -c --argjson cur "$SOURCES" --arg u "$sub_url" --arg v "$sub_commit" -n '$cur + [{URL: $u, Version: $v}]')
+    else
+        # a filesystem path (what the wrappers give babs) is not a URI and names
+        # internal storage: record the commit only
+        echo "WARNING: the URL of ${sub_path} in .gitmodules is a path, not a URI (${sub_url}); its SourceDatasets entry gets no URL. Pass --source-url ${sub_path}=<URL> to record where it is published." >&2
+        SOURCES=$(jq -c --argjson cur "$SOURCES" --arg v "$sub_commit" -n '$cur + [{Version: $v}]')
+    fi
     n_sources=$((n_sources + 1))
 done < <(git config -f .gitmodules --get-regexp '^submodule\..*\.path$' | sort -k2)
 [ "$n_sources" -gt 0 ] || die "no input subdataset under sourcedata/ in ${PROJECT_DIR}/.gitmodules."
@@ -322,7 +354,7 @@ else
         rule=$(git check-attr annex.largefiles -- "$f")
         rule="${rule##*: }"
         if [ "$rule" = unspecified ] || [ "$rule" = anything ]; then
-            die "${PROJECT_DIR} does not keep text files in git (no annex.largefiles rule covers ${f}), so ${f} would be annexed. The project was created without text2git (BABS_TEXT2GIT=0?). Add the rule and commit it, e.g. 'cd ${PROJECT_DIR} && datalad run-procedure cfg_text2git', then rerun."
+            die "${PROJECT_DIR} does not keep text files in git (no annex.largefiles rule covers ${f}), so ${f} would be annexed. The project was created without text2git (BABS_TEXT2GIT=0?). Add the rule and commit it, e.g. 'cd \"${PROJECT_DIR}\" && datalad run-procedure cfg_text2git', then rerun."
         fi
     done
     # Other untracked files would make datalad run refuse after the leftovers
@@ -352,8 +384,12 @@ else
         --output dataset_description.json --output .bidsignore \
         bash -c 'printf "%s\n" "$1" > dataset_description.json; printf "%s\n" "$2" > .bidsignore' \
         write-dataset-description "$json_arg" "$ignore_arg"
+    # Check what was committed, not the working tree: an annexed, ignored or
+    # unsaved file would pass a working-tree comparison.
     for f in dataset_description.json .bidsignore; do
-        cmp -s "$f" "$WORK_DIR/$f" || die "${f} differs from the intended content after datalad run."
+        [ "$(git ls-tree HEAD -- "$f" | awk '{print $1, $2}')" = "100644 blob" ] \
+            || die "${f} is not committed to git as a plain file after datalad run."
+        git show "HEAD:${f}" | cmp -s - "$WORK_DIR/$f" || die "the committed ${f} differs from the intended content after datalad run."
     done
     echo "wrote dataset_description.json and .bidsignore"
 fi
@@ -363,7 +399,7 @@ fi
 # from inside the site dataset (datalad resolves the path against the working
 # directory, and from anywhere else a pointer-only save silently does nothing).
 # ----------------------------------------------------------------------------
-if [ -n "$SITE_DIR" ] && [ -d "$SITE_DIR/.git" ]; then
+if [ -n "$SITE_DIR" ] && [ -e "$SITE_DIR/.git" ]; then
     SUB_RELPATH="${PROJECT_DIR#"$SITE_DIR"/}"
     cd "$SITE_DIR"
     datalad save -d "$SITE_DIR" -m "Update ${SUB_RELPATH} pointer after dataset_description" -- "$SUB_RELPATH"

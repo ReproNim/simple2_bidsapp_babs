@@ -82,6 +82,8 @@ case "${1:-}" in
         fi
         echo "datalad-run cwd=$PWD" >> "$STUB_DIR/calls.log"
         "${args[@]}"
+        # a run that writes but does not save, to test the check after it
+        [ -e "$STUB_DIR/run_nosave" ] && exit 0
         git add -A .
         git commit -q -m "$msg" ;;
     save)
@@ -181,7 +183,11 @@ got:  $got"
         *) fail "$app: the image revision is not in the GeneratedBy description: $desc" ;;
     esac
     got=$(jq -c '.SourceDatasets' "$dd")
-    want='[{"URL":"/data/raw","Version":"1111111111111111111111111111111111111111"},{"URL":"/data/nidm_5.0.0","Version":"2222222222222222222222222222222222222222"}]'
+    # the .gitmodules URLs are paths, not URIs: commit only, with a warning
+    want='[{"Version":"1111111111111111111111111111111111111111"},{"Version":"2222222222222222222222222222222222222222"}]'
+    case "$OUTPUT" in *"URL of sourcedata/BIDS in .gitmodules is a path, not a URI"*) ;; *) fail "$app: no warning about a path URL: $OUTPUT" ;; esac
+    [ "$(jq -r '.GeneratedBy[1].Description' "$dd")" = "babs version installed when this description was written; the project does not record the version that ran its jobs." ] \
+        || fail "$app: wrong BABS description"
     [ "$got" = "$want" ] || fail "$app: wrong SourceDatasets.
 want: $want
 got:  $got"
@@ -251,6 +257,15 @@ make_project dirty ants-nidm 0.2.3
 echo changed >> "$PROJECT_DIR/sub-01/ses-1/nidm.ttl"
 run_script "$PROJECT_DIR"
 [ "$STATUS" -ne 0 ] && [ ! -e "$PROJECT_DIR/dataset_description.json" ] || fail "a project with uncommitted changes was accepted"
+# also when the description is already up to date (no write follows to refuse it)
+make_project dirty_described ants-nidm 0.2.3
+run_script "$PROJECT_DIR"
+[ "$STATUS" -eq 0 ] || fail "dirty_described: first run failed: $OUTPUT"
+echo changed >> "$PROJECT_DIR/sub-01/ses-1/nidm.ttl"
+: > "$CASE_DIR/stub/calls.log"
+run_script "$PROJECT_DIR"
+[ "$STATUS" -ne 0 ] && [ "$(count_calls datalad-save)" -eq 0 ] \
+    || fail "a described project with uncommitted changes was accepted (exit $STATUS): $OUTPUT"
 
 make_project badlabel ants-nidm 0.2.3
 sed -i 's/^org.opencontainers.image.version: .*/org.opencontainers.image.version: 0.2.2/' \
@@ -268,7 +283,33 @@ make_project twocontainers ants-nidm 0.2.3
 git config -f "$PROJECT_DIR/containers/.datalad/config" datalad.containers.ants-nidm-bidsapp-0-2-2.image .datalad/environments/ants-nidm-bidsapp-0-2-2/image
 git -C "$PROJECT_DIR" -c user.name=T -c user.email=t@e commit -q -am "second container"
 run_script "$PROJECT_DIR"
-[ "$STATUS" -ne 0 ] && [ ! -e "$PROJECT_DIR/dataset_description.json" ] || fail "a project with two registered containers was accepted"
+[ "$STATUS" -ne 0 ] && [ ! -e "$PROJECT_DIR/dataset_description.json" ] || fail "a project with two registered containers and no babs config was accepted"
+case "$OUTPUT" in *"names none of them under container: name:"*) ;; *) fail "two containers: wrong message: $OUTPUT" ;; esac
+# babs records the one it ran
+mkdir -p "$PROJECT_DIR/code"
+printf "processing_level: 'subject'\ncontainer:\n  name: 'ants-nidm-bidsapp-0-2-9'\n  path_in: '/x'\n" > "$PROJECT_DIR/code/babs_proj_config.yaml"
+git -C "$PROJECT_DIR" add code/babs_proj_config.yaml
+git -C "$PROJECT_DIR" -c user.name=T -c user.email=t@e commit -q -m "babs config"
+run_script "$PROJECT_DIR"
+[ "$STATUS" -ne 0 ] && [ ! -e "$PROJECT_DIR/dataset_description.json" ] || fail "a babs config naming an unregistered container was accepted"
+sed -i "s/0-2-9/0-2-3/" "$PROJECT_DIR/code/babs_proj_config.yaml"
+git -C "$PROJECT_DIR" -c user.name=T -c user.email=t@e commit -q -am "babs config"
+run_script "$PROJECT_DIR"
+[ "$STATUS" -eq 0 ] && [ "$(jq -r '.GeneratedBy[0].Version' "$PROJECT_DIR/dataset_description.json")" = 0.2.3 ] \
+    || fail "two containers: the one babs_proj_config.yaml names was not used (exit $STATUS): $OUTPUT"
+
+# --- a folder named for another version ----------------------------------
+make_project wrong_version ants-nidm 0.2.3 ants-nidm-0.2.4
+run_script "$PROJECT_DIR"
+[ "$STATUS" -ne 0 ] && [ ! -e "$PROJECT_DIR/dataset_description.json" ] || fail "ants-nidm-0.2.4 holding a 0.2.3 container was accepted"
+
+# --- the check after datalad run reads the commit ------------------------
+make_project nosave ants-nidm 0.2.3
+touch "$CASE_DIR/stub/run_nosave"
+run_script "$PROJECT_DIR"
+rm -f "$CASE_DIR/stub/run_nosave"
+[ "$STATUS" -ne 0 ] && [ "$(count_calls datalad-save)" -eq 0 ] \
+    || fail "a datalad run that did not commit the files was accepted (exit $STATUS): $OUTPUT"
 
 
 
@@ -313,7 +354,7 @@ sed -i '/^org.opencontainers.image.source:/d' "$PROJECT_DIR/containers/.datalad/
 git -C "$PROJECT_DIR" -c user.name=T -c user.email=t@e commit -q -am "old image"
 run_script "$PROJECT_DIR"
 [ "$STATUS" -ne 0 ] && [ ! -e "$PROJECT_DIR/dataset_description.json" ] || fail "an image without a source label was accepted"
-case "$OUTPUT" in *"not supported"*"PyNIDM 5"* | *"PyNIDM 5"*"not supported"*) ;; *) fail "the refusal does not say why: $OUTPUT" ;; esac
+case "$OUTPUT" in *"no org.opencontainers.image.source label"*"not supported"*) ;; *) fail "the refusal does not say why: $OUTPUT" ;; esac
 
 # --- the inputs: .gitmodules, the recorded commits, --source-url -----------
 make_project nosources ants-nidm 0.2.3
@@ -337,10 +378,13 @@ make_project override ants-nidm 0.2.3
 run_script --source-url sourcedata/BIDS=https://example.org/ds000001 "$PROJECT_DIR"
 [ "$STATUS" -eq 0 ] || fail "--source-url: exit $STATUS: $OUTPUT"
 got=$(jq -c '.SourceDatasets' "$PROJECT_DIR/dataset_description.json")
-want='[{"URL":"https://example.org/ds000001","Version":"1111111111111111111111111111111111111111"},{"URL":"/data/nidm_5.0.0","Version":"2222222222222222222222222222222222222222"}]'
+want='[{"URL":"https://example.org/ds000001","Version":"1111111111111111111111111111111111111111"},{"Version":"2222222222222222222222222222222222222222"}]'
 [ "$got" = "$want" ] || fail "--source-url did not replace one URL.
 want: $want
 got:  $got"
+make_project override_noscheme ants-nidm 0.2.3
+run_script --source-url sourcedata/BIDS=/published/raw "$PROJECT_DIR"
+[ "$STATUS" -ne 0 ] && [ ! -e "$PROJECT_DIR/dataset_description.json" ] || fail "--source-url with no URI scheme was accepted"
 make_project override_bad ants-nidm 0.2.3
 run_script --source-url sourcedata/NOPE=https://example.org/x "$PROJECT_DIR"
 [ "$STATUS" -ne 0 ] && [ ! -e "$PROJECT_DIR/dataset_description.json" ] || fail "--source-url for an unknown input was accepted"
@@ -399,7 +443,7 @@ case "$OUTPUT" in *"code/"*) ;; *) fail "the stray file is not named: $OUTPUT" ;
 
 # --- --source-url: repeated, empty or multi-line values are refused ----------
 make_project override_repeat ants-nidm 0.2.3
-run_script --source-url sourcedata/BIDS=/a --source-url sourcedata/BIDS=/b "$PROJECT_DIR"
+run_script --source-url sourcedata/BIDS=https://a.example --source-url sourcedata/BIDS=https://b.example "$PROJECT_DIR"
 [ "$STATUS" -ne 0 ] && [ ! -e "$PROJECT_DIR/dataset_description.json" ] || fail "a repeated --source-url path was accepted"
 case "$OUTPUT" in *"given twice"*) ;; *) fail "no repeated-path message: $OUTPUT" ;; esac
 run_script --source-url "sourcedata/BIDS=" "$PROJECT_DIR"
