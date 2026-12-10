@@ -973,6 +973,8 @@ babs_init_and_submit() {
         echo "study-layout check_setup bug (FileNotFoundError on"
         echo "'<project>/inputs/data'), or once you have reviewed the errors, submit with:"
         echo "  ${submit_cmd}"
+        echo "Keep the scratch run dir until then: the project has no copy of the"
+        echo "container image yet, and babs submit fetches it from there."
         echo "Set BABS_SKIP_CHECK_SETUP=1 on later runs to skip the check."
         exit 1
     fi
