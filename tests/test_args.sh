@@ -152,8 +152,10 @@ $OUTPUT"
         fi
     done
     # ASCII names still pass, and the caller's LC_ALL is the same afterwards.
-    utf8_case 'babs_validate_args Caltech study-ABIDE subject && RUN_DATE=260722 babs_init_run_date >/dev/null && echo "LC_ALL=$LC_ALL"'
-    if [ "$STATUS" -ne 0 ] || [ "$OUTPUT" != "LC_ALL=$UTF8_LOCALE" ]; then
+    # Only the line that reports LC_ALL is compared: stray stderr (a locale
+    # warning, for example) is merged into OUTPUT and must not fail the check.
+    utf8_case 'babs_validate_args Caltech study-ABIDE subject && RUN_DATE=260722 babs_init_run_date >/dev/null && echo "LC_ALL_AFTER=$LC_ALL"'
+    if [ "$STATUS" -ne 0 ] || ! grep -qx "LC_ALL_AFTER=$UTF8_LOCALE" <<< "$OUTPUT"; then
         fail "UTF-8 locale: ASCII names were refused or the caller's locale changed (exit $STATUS):
 $OUTPUT"
     fi
