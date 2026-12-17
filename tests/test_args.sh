@@ -120,6 +120,47 @@ expect_error "validate: invalid level" "processing_level must be either 'subject
 expect_ok "validate: subject" unset unset unset babs_validate_args Caltech study-ABIDE subject
 expect_ok "validate: session" unset unset unset babs_validate_args Caltech study-ABIDE session
 
+# --- names and RUN_DATE under a UTF-8 locale ---------------------------------
+# Bash's =~ follows the locale's collation, so under en_US.UTF-8 the ranges
+# A-Z, a-z and 0-9 matched "é", "Ä", "ß" and the fullwidth "１". The checks run
+# ASCII-only, and the caller's locale is left alone. Without the locale the
+# bug cannot be reproduced, so the cases are skipped.
+UTF8_LOCALE=en_US.UTF-8
+if [ "$(LC_ALL=$UTF8_LOCALE locale charmap 2>/dev/null)" = "UTF-8" ]; then
+    # utf8_case <expression>: run it in a fresh shell under the UTF-8 locale
+    # after sourcing babs_common.sh. Sets STATUS and OUTPUT.
+    utf8_case() {
+        STATUS=0
+        OUTPUT=$(env -i PATH=/usr/bin:/bin LC_ALL=$UTF8_LOCALE bash -c '
+            source "$1/babs_common.sh"
+            eval "$2"
+        ' _ "$REPO_ROOT" "$1" 2>&1) || STATUS=$?
+    }
+    for bad in "é" "Ä" "ß" "１" "caltéch" "a１"; do
+        for which in site dataset; do
+            if [ "$which" = site ]; then args="'$bad' study-ABIDE subject"; else args="Caltech '$bad' subject"; fi
+            utf8_case "babs_validate_args $args"
+            if [ "$STATUS" -ne 1 ] || [[ "$OUTPUT" != *"ERROR: site and dataset names must start with a letter or digit"* ]]; then
+                fail "UTF-8 locale: $which '$bad' was not refused (exit $STATUS):
+$OUTPUT"
+            fi
+        done
+        utf8_case "RUN_DATE='$bad'; babs_init_run_date"
+        if [ "$STATUS" -ne 1 ] || [[ "$OUTPUT" != *"ERROR: RUN_DATE must start with a letter or digit"* ]]; then
+            fail "UTF-8 locale: RUN_DATE '$bad' was not refused (exit $STATUS):
+$OUTPUT"
+        fi
+    done
+    # ASCII names still pass, and the caller's LC_ALL is the same afterwards.
+    utf8_case 'babs_validate_args Caltech study-ABIDE subject && RUN_DATE=260722 babs_init_run_date >/dev/null && echo "LC_ALL=$LC_ALL"'
+    if [ "$STATUS" -ne 0 ] || [ "$OUTPUT" != "LC_ALL=$UTF8_LOCALE" ]; then
+        fail "UTF-8 locale: ASCII names were refused or the caller's locale changed (exit $STATUS):
+$OUTPUT"
+    fi
+else
+    echo "SKIP: $UTF8_LOCALE is not installed; the UTF-8 locale cases did not run"
+fi
+
 if [ "$failures" -ne 0 ]; then
     echo "$failures argument-parsing check(s) failed" >&2
     exit 1

@@ -79,6 +79,10 @@ babs_image_label() {
 }
 
 babs_init_run_date() {
+    # Bash's =~ follows the locale's collation, so under a UTF-8 locale the
+    # ranges below match letters and digits outside ASCII. Local to this
+    # function: the caller's locale is unchanged.
+    local LC_ALL=C
     if [ -z "${RUN_DATE:-}" ]; then
         RUN_DATE=$(date +%y%m%d)
     fi
@@ -1004,6 +1008,10 @@ babs_validate_args() {
     local site_name="$1"
     local dataset_name="$2"
     local processing_level="$3"
+    # The name check below uses =~, whose A-Z, a-z and 0-9 follow the locale's
+    # collation: under a UTF-8 locale they also match "é" or a fullwidth digit.
+    # Local to this function: the caller's locale is unchanged.
+    local LC_ALL=C
 
     if [ -z "$site_name" ] || [ -z "$dataset_name" ]; then
         echo "ERROR: Missing arguments." >&2
