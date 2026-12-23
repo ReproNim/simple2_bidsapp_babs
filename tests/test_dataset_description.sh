@@ -546,9 +546,10 @@ if [ "$(LC_ALL=$UTF8_LOCALE locale charmap 2>/dev/null)" = "UTF-8" ]; then
     run_script "$PROJECT_DIR"
     refused "an image source label spelled with İ" "was built from"
 
-    # a scheme spelled with İ, and credentials holding a byte that is not UTF-8
+    # a scheme spelled with İ, credentials holding a byte that is not UTF-8, and
+    # a host that is only such a byte: C accepts it, the UTF-8 locale does not
     n=0
-    for url in gİt://example.org/x doİ:10.18112/x $'https://user:pa\xffss@example.org/x'; do
+    for url in gİt://example.org/x doİ:10.18112/x $'https://user:pa\xffss@example.org/x' $'https://\xff'; do
         n=$((n + 1))
         make_project "utf8_url_$n" ants-nidm 0.2.3
         run_script --source-url "sourcedata/BIDS=$url" "$PROJECT_DIR"
