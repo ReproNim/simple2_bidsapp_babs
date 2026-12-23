@@ -258,4 +258,82 @@ for old_mode in a-w u+w; do
 done
 test "$render_failures" -eq 0
 
+# The version, voxel size and job count checks under a UTF-8 locale, where
+# bash's =~ lets [0-9] match digits such as the fullwidth "１". Each takes ASCII
+# digits only and leaves the caller's locale alone. Without the locale the
+# cases cannot fail, so they are skipped.
+UTF8_LOCALE=en_US.UTF-8
+if [ "$(LC_ALL=$UTF8_LOCALE locale charmap 2>/dev/null)" = "UTF-8" ]; then
+    digit_failures=0
+    # refused <label> <message fragment> <command>: the command, run in a
+    # subshell under the UTF-8 locale, must fail with that message.
+    refused() {
+        local out status=0
+        out=$( ( export LC_ALL=$UTF8_LOCALE; eval "$3" ) 2>&1 ) || status=$?
+        if [ "$status" -eq 0 ] || [[ "$out" != *"$2"* ]]; then
+            echo "UTF-8 locale: $1 was not refused with '$2' (exit $status): $out" >&2
+            digit_failures=$((digit_failures + 1))
+        fi
+    }
+    # accepted <label> <command>: the command succeeds and LC_ALL is unchanged.
+    accepted() {
+        local out status=0
+        out=$( ( export LC_ALL=$UTF8_LOCALE; eval "$2" >/dev/null; echo "LC_ALL_AFTER=$LC_ALL" ) 2>&1 ) || status=$?
+        if [ "$status" -ne 0 ] || ! grep -qx "LC_ALL_AFTER=$UTF8_LOCALE" <<< "$out"; then
+            echo "UTF-8 locale: $1 was refused or changed the locale (exit $status): $out" >&2
+            digit_failures=$((digit_failures + 1))
+        fi
+    }
+
+    refused "version 0.2.１" "V must be X.Y.Z" 'babs_resolve_version V 0.2.１'
+    accepted "version 0.2.1" 'babs_resolve_version V 0.2.1'
+
+    write_zip_config other 0-2-１
+    refused "ZIP_VERSION 0-2-１" "ZIP_VERSION must be X-Y-Z" 'ZIP_VERSION=0-2-１; babs_check_zip_version "$zip_config" V'
+    write_zip_config other 0-2-1
+    accepted "ZIP_VERSION 0-2-1" 'ZIP_VERSION=0-2-1; babs_check_zip_version "$zip_config" V'
+
+    refused "project folder version 0.2.１" "the project folder name needs the app version" \
+        'DATALAD_SET_DIR=/x; babs_study_output_dir study-A B ants-nidm 0.2.１'
+    accepted "project folder version 0.2.1" 'DATALAD_SET_DIR=/x; babs_study_output_dir study-A B ants-nidm 0.2.1'
+
+    config_path="$TEST_TMPDIR/config_mriqc-nidm.yaml"
+    for v in １ 1.１; do
+        refused "max voxel size $v" "must be a positive number of mm" \
+            "babs_configure_max_voxel_size \"\$config_path\" $v 0.1.4"
+    done
+    accepted "max voxel size 1.5" 'babs_configure_max_voxel_size "$config_path" 1.5 0.1.4'
+
+    # With a fullwidth digit in the release, arithmetic failed with a bash
+    # error; with one elsewhere, a matching image was accepted.
+    for v in nidm_１.0.0 nidm_5.０.0 nidm_5.0.０; do
+        refused "BABS_NIDM_DERIV $v" "BABS_NIDM_DERIV must be written with ASCII digits" \
+            "BABS_NIDM_DERIV=$v; babs_require_nidm_match V 0.2.4 0.2.3"
+    done
+    # A mismatched release stays refused, and a name that is not nidm_<X.Y.Z>
+    # stays unchecked.
+    refused "BABS_NIDM_DERIV nidm_4.０.0 with a PyNIDM 5 image" "ASCII digits" \
+        'BABS_NIDM_DERIV=nidm_4.０.0; babs_require_nidm_match V 0.2.4 0.2.3'
+    accepted "BABS_NIDM_DERIV nidm_5.0.0" 'BABS_NIDM_DERIV=nidm_5.0.0; babs_require_nidm_match V 0.2.4 0.2.3'
+    accepted "BABS_NIDM_DERIV nidm_5.０" 'BABS_NIDM_DERIV=nidm_5.０; babs_require_nidm_match V 0.2.4 0.2.3'
+
+    # BABS_SUBMIT_COUNT is read after babs init, so stand in for babs.
+    submit_run() {  # <count>
+        babs() {
+            case "$1" in
+                init) mkdir -p "${@: -1}" ;;
+                submit) echo "submitted: $*" ;;
+            esac
+        }
+        BABS_SUBMIT_COUNT="$1" BABS_SKIP_CHECK_SETUP=1 BABS_TEXT2GIT=0 BABS_SHARED_GROUP=none
+        rm -rf "$TEST_TMPDIR/submit_project"
+        babs_init_and_submit cds container config "$TEST_TMPDIR/submit_project" subject
+    }
+    refused "BABS_SUBMIT_COUNT 1１" "BABS_SUBMIT_COUNT must be a positive integer" 'submit_run 1１'
+    accepted "BABS_SUBMIT_COUNT 11" 'submit_run 11'
+    test "$digit_failures" -eq 0
+else
+    echo "SKIP: $UTF8_LOCALE is not installed; the UTF-8 locale cases did not run"
+fi
+
 echo "BABS PR #369 configuration checks passed"

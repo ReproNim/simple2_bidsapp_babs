@@ -7,6 +7,15 @@ if [ -f ".env" ]; then
     source .env
 fi
 
+# [[ string =~ regex ]] in the C locale, so a range such as 0-9 or A-Z matches
+# ASCII only. Under a UTF-8 locale bash's =~ also matches fullwidth and other
+# digits in [0-9]. Sets BASH_REMATCH; the caller's locale is unchanged.
+# Usage: babs_ascii_match <string> <regex>
+babs_ascii_match() {
+    local LC_ALL=C
+    [[ "$1" =~ $2 ]]
+}
+
 # Initialize run date - auto-generate YYMMDD or use RUN_DATE env var if set
 # Resolve an app image version: one X.Y.Z names the image file, the container
 # and the zip suffix, so a run cannot label one version's outputs with
@@ -14,7 +23,7 @@ fi
 # Usage: babs_resolve_version <VAR_NAME> <version>
 babs_resolve_version() {
     local var_name="$1" version="$2"
-    if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    if ! babs_ascii_match "$version" '^[0-9]+\.[0-9]+\.[0-9]+$'; then
         echo "ERROR: ${var_name} must be X.Y.Z, got '${version}'" >&2
         exit 1
     fi
@@ -28,7 +37,7 @@ babs_check_zip_version() {
     local config_path="$1" var_name="$2"
     # An empty version would make this a search for "", which the config
     # rendered with it always contains: its zip line is then ${subid}: "".
-    if [[ ! "${ZIP_VERSION:-}" =~ ^[0-9]+-[0-9]+-[0-9]+$ ]]; then
+    if ! babs_ascii_match "${ZIP_VERSION:-}" '^[0-9]+-[0-9]+-[0-9]+$'; then
         echo "ERROR: ZIP_VERSION must be X-Y-Z, got '${ZIP_VERSION:-}'. The wrapper sets it with babs_resolve_version ${var_name} before it prepares the config." >&2
         exit 1
     fi
@@ -550,7 +559,15 @@ babs_require_min_version() {
 # Usage: babs_require_nidm_match <VAR_NAME> <version> <first version on PyNIDM 5>
 babs_require_nidm_match() {
     local var_name="$1" version="$2" pynidm5_from="$3" image_major deriv_major
-    [[ "$BABS_NIDM_DERIV" =~ ^nidm_([0-9]+)\.[0-9]+\.[0-9]+$ ]] || return 0
+    local versioned='^nidm_([0-9]+)\.[0-9]+\.[0-9]+$'
+    # Matched first in the caller's locale: a name with other digits, such as
+    # a fullwidth one, is then refused below instead of passing as a name that
+    # is not checked.
+    [[ "$BABS_NIDM_DERIV" =~ $versioned ]] || return 0
+    if ! babs_ascii_match "$BABS_NIDM_DERIV" "$versioned"; then
+        echo "ERROR: BABS_NIDM_DERIV must be written with ASCII digits, got '${BABS_NIDM_DERIV}'" >&2
+        exit 1
+    fi
     deriv_major=$((10#${BASH_REMATCH[1]}))
     if [ "$deriv_major" != 4 ] && [ "$deriv_major" != 5 ]; then
         echo "ERROR: BABS_NIDM_DERIV=${BABS_NIDM_DERIV} holds records written by PyNIDM ${deriv_major}, and no image boundary is known for that release. Add one to babs_require_nidm_match in babs_common.sh." >&2
@@ -594,7 +611,7 @@ babs_configure_max_voxel_size() {
 
     [ -n "$max_voxel_size" ] || return 0
 
-    if ! [[ "$max_voxel_size" =~ ^[0-9]+([.][0-9]+)?$ ]] \
+    if ! babs_ascii_match "$max_voxel_size" '^[0-9]+([.][0-9]+)?$' \
         || [[ "$max_voxel_size" =~ ^0+([.]0+)?$ ]]; then
         echo "ERROR: MRIQC_MAX_VOXEL_SIZE must be a positive number of mm, got '$max_voxel_size'" >&2
         return 1
@@ -637,7 +654,7 @@ babs_study_output_dir() {
         return
     fi
     local version="${4:-}"
-    if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    if ! babs_ascii_match "$version" '^[0-9]+\.[0-9]+\.[0-9]+$'; then
         echo "ERROR: the project folder name needs the app version (ANTS_VERSION, FS_VERSION or MRIQC_VERSION) as X.Y.Z, got '${version}'" >&2
         return 1
     fi
@@ -952,7 +969,7 @@ babs_init_and_submit() {
     # means "submit every remaining job".
     local submit_args=()
     if [ -n "${BABS_SUBMIT_COUNT:-}" ]; then
-        if ! [[ "$BABS_SUBMIT_COUNT" =~ ^[1-9][0-9]*$ ]]; then
+        if ! babs_ascii_match "$BABS_SUBMIT_COUNT" '^[1-9][0-9]*$'; then
             echo "ERROR: BABS_SUBMIT_COUNT must be a positive integer (got '$BABS_SUBMIT_COUNT')" >&2
             exit 1
         fi
