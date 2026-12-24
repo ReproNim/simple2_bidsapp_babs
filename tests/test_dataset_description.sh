@@ -29,6 +29,7 @@ cat > "$STUBS/babs" <<'EOF'
 case "$(cat "$STUB_DIR/babs_mode" 2>/dev/null)" in
     fail) echo "babs: broken install" >&2; exit 3 ;;
     garbage) echo "usage: babs [-h]"; exit 0 ;;
+    wide) echo "babs ０.5.5"; exit 0 ;;
 esac
 [ "${1:-}" = "--version" ] && echo "babs v0.5.5.dev32+gabcdef123"
 exit 0
@@ -142,12 +143,13 @@ LABELS
     )
 }
 
-# Run the script in a clean environment; sets STATUS and OUTPUT.
+# Run the script in a clean environment; sets STATUS and OUTPUT. RUN_LC, when
+# set, is the LC_ALL it runs under.
 # Usage: run_script <args...>
 run_script() {
     STATUS=0
     OUTPUT=$(cd "${RUN_CWD:-$PWD}" && env -i PATH="${STUB_PATH:-$STUBS}:/usr/bin:/bin" HOME="$FAKE_HOME" STUB_DIR="$CASE_DIR/stub" \
-        bash "$SCRIPT" "$@" 2>&1) || STATUS=$?
+        ${RUN_LC:+LC_ALL="$RUN_LC"} bash "$SCRIPT" "$@" 2>&1) || STATUS=$?
 }
 
 head_of() { git -C "$PROJECT_DIR" rev-parse HEAD; }
@@ -514,6 +516,49 @@ echo "touch '$CASE_DIR/dotenv_ran'" > "$CASE_DIR/cwd/.env"
 RUN_CWD="$CASE_DIR/cwd" run_script "$PROJECT_DIR"
 [ "$STATUS" -eq 0 ] || fail "run from another directory: exit $STATUS: $OUTPUT"
 [ ! -e "$CASE_DIR/dotenv_ran" ] || fail "the script sourced a .env from the caller's directory"
+
+# --- ASCII digits and letters only, under a UTF-8 locale -------------------
+# There bash's =~ lets [0-9] match the fullwidth "１", and ${var,,} turns "İ"
+# into "i". Without the locale the cases cannot fail, so they are skipped.
+UTF8_LOCALE=en_US.UTF-8
+if [ "$(LC_ALL=$UTF8_LOCALE locale charmap 2>/dev/null)" = "UTF-8" ]; then
+    RUN_LC=$UTF8_LOCALE
+    # refused <label> <message fragment>: of the run just made
+    refused() {
+        [ "$STATUS" -ne 0 ] && [ ! -e "$PROJECT_DIR/dataset_description.json" ] && [[ "$OUTPUT" == *"$2"* ]] \
+            || fail "UTF-8 locale: $1 was not refused with '$2' (exit $STATUS): $OUTPUT"
+    }
+
+    make_project utf8_ok ants-nidm 0.2.3
+    run_script "$PROJECT_DIR"
+    [ "$STATUS" -eq 0 ] || fail "UTF-8 locale: a harvested project was refused (exit $STATUS): $OUTPUT"
+
+    make_project utf8_container ants-nidm 0.2.３
+    run_script "$PROJECT_DIR"
+    refused "a container named with a fullwidth digit" "is not named <app>-bidsapp-X-Y-Z"
+
+    make_project utf8_babs ants-nidm 0.2.3
+    echo wide > "$CASE_DIR/stub/babs_mode"
+    run_script "$PROJECT_DIR"
+    refused "a babs version with a fullwidth digit" "could not read a version from 'babs --version'"
+
+    LABEL_SOURCE_URL=https://gİthub.com/ReproNim/ants-nidm_bidsapp make_project utf8_source ants-nidm 0.2.3
+    run_script "$PROJECT_DIR"
+    refused "an image source label spelled with İ" "was built from"
+
+    # a scheme spelled with İ, credentials holding a byte that is not UTF-8, and
+    # a host that is only such a byte: C accepts it, the UTF-8 locale does not
+    n=0
+    for url in gİt://example.org/x doİ:10.18112/x $'https://user:pa\xffss@example.org/x' $'https://\xff'; do
+        n=$((n + 1))
+        make_project "utf8_url_$n" ants-nidm 0.2.3
+        run_script --source-url "sourcedata/BIDS=$url" "$PROJECT_DIR"
+        refused "--source-url $url" "is not a network URL without credentials"
+    done
+    unset RUN_LC
+else
+    echo "SKIP: $UTF8_LOCALE is not installed; the UTF-8 locale cases did not run"
+fi
 
 # --- real datalad: the JSON braces in the command text survive a run --------
 if [ -n "$REAL_DATALAD_DIR" ]; then

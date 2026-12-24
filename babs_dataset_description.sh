@@ -111,10 +111,19 @@ require_git_access() {   # $1 = repo path, $2 = label
 # host:path all name storage that readers cannot reach, and a URL with a
 # password or token in it would publish the secret. Schemes are matched
 # without regard to case.
-public_url() {
+public_url_in_locale() {
     local u="${1,,}"
     [[ "$u" =~ ^[a-z+]+://[^/@]*:[^/@]*@ ]] && return 1
     [[ "$u" =~ ^(https?|ria\+https?|ria\+ssh|ssh|git|s3|osf)://[^/] || "$u" =~ ^doi:[^/] ]]
+}
+# Both the caller's locale and C must accept the URL. In C, lowercasing and the
+# ranges are ASCII only (UTF-8 lowercases a dotted capital I to i, so a scheme
+# spelled with it passed), and a password holding bytes that are not UTF-8 is
+# still seen.
+public_url() {
+    public_url_in_locale "$1" || return 1
+    local LC_ALL=C
+    public_url_in_locale "$1"
 }
 
 FORCE=no
@@ -202,7 +211,7 @@ fi
 CONTAINER_NAME="${container_keys[0]#datalad.containers.}"
 CONTAINER_NAME="${CONTAINER_NAME%.image}"
 IMAGE_REL=$(git config -f "$CONTAINER_CONFIG" "${container_keys[0]}")
-if [[ ! "$CONTAINER_NAME" =~ ^(.+)-bidsapp-([0-9]+)-([0-9]+)-([0-9]+)$ ]]; then
+if ! babs_ascii_match "$CONTAINER_NAME" '^(.+)-bidsapp-([0-9]+)-([0-9]+)-([0-9]+)$'; then
     die "the registered container '${CONTAINER_NAME}' is not named <app>-bidsapp-X-Y-Z."
 fi
 APP_NAME="${BASH_REMATCH[1]}"
@@ -231,6 +240,8 @@ fi
 # Compare the whole repository URL, not its last part: another owner's fork
 # of the same repository name must not pass.
 normalize_url() {
+    # ASCII case folding only: under UTF-8 a dotted capital I would fold to i.
+    local LC_ALL=C
     local u="${1,,}"
     u="${u%/}"; u="${u%.git}"; u="${u%/}"
     u="${u#http://}"; u="${u#https://}"
@@ -258,7 +269,7 @@ babs_out=$(babs --version 2>&1) || babs_rc=$?
 [ "$babs_rc" -eq 0 ] || die "'babs --version' failed (exit ${babs_rc}): ${babs_out:-no output}"
 BABS_VERSION=$(tail -1 <<< "$babs_out" | sed -E 's/^babs +//; s/^v//')
 BABS_DESCRIPTION="babs version installed when this description was written; the project does not record the version that ran its jobs."
-[[ "$BABS_VERSION" =~ ^[0-9][0-9A-Za-z.+_-]*$ ]] || die "could not read a version from 'babs --version' (got '${BABS_VERSION}')."
+babs_ascii_match "$BABS_VERSION" '^[0-9][0-9A-Za-z.+_-]*$' || die "could not read a version from 'babs --version' (got '${BABS_VERSION}')."
 
 # Inputs: one entry per subdataset under sourcedata/, at the commit the
 # project records for it.
